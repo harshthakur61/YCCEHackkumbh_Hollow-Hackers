@@ -341,9 +341,18 @@ def main() -> None:
     tasks = []
     missing_videos = 0
     for rel, label, category, split in entries:
-        if not (INCLUDE_DIR / rel).exists():
-            missing_videos += 1
-            continue
+        vid_path = INCLUDE_DIR / rel
+        if not vid_path.exists():
+            resolved = None
+            for ext in (".MP4", ".mp4", ".mov", ".MOV"):
+                cand = vid_path.with_suffix(ext)
+                if cand.exists():
+                    resolved = cand
+                    break
+            if resolved is None:
+                missing_videos += 1
+                continue
+            rel = str(resolved.relative_to(INCLUDE_DIR))
         npy_out = feat_root / Path(rel).with_suffix(".npy")
         tasks.append((rel, label, category, split, str(npy_out)))
 
