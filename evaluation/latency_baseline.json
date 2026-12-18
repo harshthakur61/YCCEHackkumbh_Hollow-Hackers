@@ -1,0 +1,39 @@
+{
+  "mode": "json",
+  "num_chains": 3,
+  "num_predictions": 3,
+  "patient_clock_offset_ms": -0.01,
+  "doctor_clock_offset_ms": -0.01,
+  "stages": {
+    "ws_up": {
+      "mean_ms": 0.61,
+      "p50_ms": 0.64,
+      "p95_ms": 0.77
+    },
+    "model": {
+      "mean_ms": 8.61,
+      "p50_ms": 9.32,
+      "p95_ms": 9.73
+    },
+    "clinical": {
+      "mean_ms": 3731.34,
+      "p50_ms": 5383.4,
+      "p95_ms": 5470.04
+    },
+    "ws_down": {
+      "mean_ms": 0.42,
+      "p50_ms": 0.43,
+      "p95_ms": 0.53
+    },
+    "total_e2e_p2d": {
+      "mean_ms": 1.7,
+      "p50_ms": 1.57,
+      "p95_ms": 1.93
+    },
+    "d2p_caption": {
+      "mean_ms": 0.5,
+      "p50_ms": 0.46,
+      "p95_ms": 0.86
+    }
+  }
+}

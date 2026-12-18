@@ -5,10 +5,11 @@ Low-latency, peer-to-peer WebRTC telehealth platform bridging Indian Sign Langua
 ## Architecture Overview
 - **Video/Audio:** Native browser WebRTC peer-to-peer (never proxied through FastAPI).
 - **Signaling (`/ws/signaling/{room_id}`):** Room-based FastAPI WebSocket relay for SDP offers/answers and ICE candidates.
-- **Vision (Browser GPU):** `@mediapipe/tasks-vision` (Hand, Pose, Face Landmarkers) running at 640×480, throttled to 15 FPS, normalized relative to shoulder center and torso scale (152-dim feature vector).
-- **Inference Streaming (`/ws/inference/{room_id}`):** Persistent WebSocket feeding a PyTorch (`mps`/CPU) GRU temporal recognizer (`backend/recognition.py`) with motion-energy transition segmentation.
-- **Clinical Grammar & Safety (`backend/clinical.py`, `backend/confidence.py`):** Deterministic SOV-to-clinical-English reconstruction with confidence gating (`>= 0.80` auto-TTS, `0.55–0.79` doctor confirmation, `< 0.55` unknown).
-- **Doctor-to-Patient Return Path:** Web Speech API (`en-IN`, interim + final) streamed to WCAG AAA high-contrast captions and local ISL playback.
+- **Vision (Browser GPU):** `@mediapipe/tasks-vision` (Hand, Pose, Face Landmarkers) running inside a Web Worker (`mediapipe.worker.ts`) at 640×480, throttled to 15 FPS, normalized relative to shoulder center and torso scale (152-dim with face, 144-dim with `--no-face` ablation).
+- **Inference Streaming (`/ws/inference/{room_id}`):** Persistent binary `Float32Array` WebSocket (`'MED4'` header) feeding a PyTorch (`mps`/CPU) 2-layer GRU sliding-window recognizer (`backend/recognition.py`, `WINDOW=24`, `STRIDE=3`, `AGREE_N=2`, `END_SILENCE_MS=550`).
+- **Clinical Grammar & Safety (`backend/clinical.py`, `backend/confidence.py`):** Deterministic SOV-to-clinical-English reconstruction (function words only) with confidence gating (`>= 0.80` auto-TTS, `0.45–0.79` needs_confirmation + auto-TTS, `< 0.45` unknown with Confirm/Repeat buttons).
+- **Doctor-to-Patient Return Path:** Web Speech API (`en-IN`, interim + final) streamed to WCAG AAA high-contrast captions and local ISL playback / Digital ISL Avatar.
+- **Dataset:** Trained and evaluated on [AI4Bharat INCLUDE](https://zenodo.org/records/4010759) (CC BY-NC-SA 4.0).
 
 ## Setup
 

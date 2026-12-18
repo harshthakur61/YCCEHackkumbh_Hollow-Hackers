@@ -295,6 +295,8 @@ def main() -> None:
     parser.add_argument("--patience", type=int, default=12)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--hparam-search", action="store_true")
+    parser.add_argument("--model-out", type=Path, default=None)
+    parser.add_argument("--label-map-out", type=Path, default=None)
     args = parser.parse_args()
 
     include_face = not args.no_face
@@ -345,7 +347,13 @@ def main() -> None:
             best_cfg = cfg
 
     assert best_overall_state is not None
-    CLINICAL_MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
+    model_out = args.model_out or (
+        CLINICAL_MODEL_PATH if include_face else BACKEND_DIR / "models" / "clinical_gru_144.pt"
+    )
+    label_map_out = args.label_map_out or (
+        LABEL_MAP_PATH if include_face else BACKEND_DIR / "models" / "label_map_144.json"
+    )
+    model_out.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
         {
             "model_state_dict": best_overall_state,
@@ -357,11 +365,11 @@ def main() -> None:
             "dropout": best_cfg["dropout"],
             "num_classes": len(id_to_label),
         },
-        CLINICAL_MODEL_PATH,
+        model_out,
     )
 
     label_to_id = {lbl: i for i, lbl in enumerate(id_to_label)}
-    LABEL_MAP_PATH.write_text(
+    label_map_out.write_text(
         json.dumps({"id_to_label": id_to_label, "label_to_id": label_to_id}, indent=2),
         encoding="utf-8",
     )
