@@ -7,6 +7,7 @@ from fastapi import FastAPI, HTTPException, Query, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from datetime import datetime, timezone
 import json
 import re
 from pathlib import Path
@@ -77,12 +78,26 @@ async def get_gloss_poses() -> dict[str, list[list[float]]]:
 
 
 DATA_CLINICAL_DIR = Path(__file__).resolve().parent / "data" / "clinical"
+DATA_NMM_DIR = Path(__file__).resolve().parent / "data" / "nmm"
+ALLOWED_NMM_CONDITIONS = {"statement", "yn_question", "wh_question", "negation"}
 
 
 class SaveSampleRequest(BaseModel):
     sign_label: str
     signer_id: str
     frames: list[list[float]]
+
+
+class SaveNmmSampleRequest(BaseModel):
+    phrase_id: str
+    glosses: list[str]
+    condition: str
+    signer_id: str
+    consent_given: bool
+    nmm_frames: list[list[float]]
+    calibration_mean: list[float] | None = None
+    calibration_std: list[float] | None = None
+    fps: int = 15
 
 
 def _sanitize_token(value: str, fallback: str) -> str:
@@ -143,6 +158,88 @@ async def dataset_stats() -> dict[str, object]:
                 parts = f.stem.rsplit("_", 1)
                 if parts:
                     signers.add(parts[0])
+    return {"counts": counts, "total": total, "signers": sorted(signers)}
+
+
+@app.post("/dataset/save_nmm")
+async def save_nmm_sample(payload: SaveNmmSampleRequest) -> dict[str, object]:
+    """Save a consent-gated (T, 20) NMM feature clip + metadata JSON under backend/data/nmm/."""
+    if not payload.consent_given:
+        raise HTTPException(
+            status_code=400,
+            detail="Explicit signer consent checkbox is required before saving NMM features.",
+        )
+
+    condition = payload.condition.strip().lower()
+    if condition not in ALLOWED_NMM_CONDITIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid NMM condition {condition!r}; expected one of {sorted(ALLOWED_NMM_CONDITIONS)}",
+        )
+
+    signer = _sanitize_token(payload.signer_id, "signerA")
+    phrase_id = _sanitize_token(payload.phrase_id, "cp-01")
+
+    arr = np.asarray(payload.nmm_frames, dtype=np.float32)
+    if arr.ndim != 2 or arr.shape[0] < 5 or arr.shape[1] != 20:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Expected nmm_frames shape (T >= 5, 20), got {tuple(arr.shape)}",
+        )
+    if not np.all(np.isfinite(arr)):
+        arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+
+    cond_dir = DATA_NMM_DIR / condition
+    cond_dir.mkdir(parents=True, exist_ok=True)
+    existing = list(cond_dir.glob(f"{signer}_{phrase_id}_*.npy"))
+    idx = len(existing)
+    npy_path = cond_dir / f"{signer}_{phrase_id}_{idx:04d}.npy"
+    while npy_path.exists():
+        idx += 1
+        npy_path = cond_dir / f"{signer}_{phrase_id}_{idx:04d}.npy"
+
+    np.save(npy_path, arr)
+    meta_path = npy_path.with_suffix(".json")
+    meta = {
+        "signer_id": signer,
+        "phrase_id": phrase_id,
+        "glosses": [str(g).upper() for g in payload.glosses],
+        "condition": condition,
+        "num_frames": int(arr.shape[0]),
+        "feature_dim": 20,
+        "fps": payload.fps,
+        "consent_given": True,
+        "calibration_mean": payload.calibration_mean,
+        "calibration_std": payload.calibration_std,
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+    }
+    meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+
+    return {
+        "status": "saved",
+        "condition": condition,
+        "signer_id": signer,
+        "phrase_id": phrase_id,
+        "num_frames": int(arr.shape[0]),
+        "condition_count": len(list(cond_dir.glob("*.npy"))),
+    }
+
+
+@app.get("/dataset/nmm_stats")
+async def nmm_stats() -> dict[str, object]:
+    """Return recorded NMM clip counts per condition and distinct signers."""
+    counts: dict[str, int] = {c: 0 for c in sorted(ALLOWED_NMM_CONDITIONS)}
+    signers: set[str] = set()
+    total = 0
+    if DATA_NMM_DIR.exists():
+        for cond_dir in sorted(DATA_NMM_DIR.iterdir()):
+            if not cond_dir.is_dir():
+                continue
+            files = list(cond_dir.glob("*.npy"))
+            counts[cond_dir.name] = len(files)
+            total += len(files)
+            for f in files:
+                signers.add(f.stem.split("_", 1)[0])
     return {"counts": counts, "total": total, "signers": sorted(signers)}
 
 

@@ -1,8 +1,8 @@
-"""Generic deterministic SOV-to-Clinical-English reconstruction (function words only)."""
+"""Generic deterministic SOV-to-Clinical-English reconstruction with optional NMM fusion."""
 
 from __future__ import annotations
 
-from typing import Sequence
+from typing import Any, Sequence
 
 FAMILY_NOUNS = {
     "BABY", "CHILD", "MOTHER", "FATHER", "FAMILY", "BROTHER", "SISTER",
@@ -15,6 +15,7 @@ WEEKDAYS = {"MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", 
 PARTS_OF_DAY = {"MORNING", "AFTERNOON", "EVENING", "NIGHT"}
 REL_DAYS = {"TODAY", "YESTERDAY", "TOMORROW"}
 PLACES = {"HOSPITAL", "HOME", "HOUSE", "SCHOOL", "OFFICE"}
+WH_WORDS = {"WHO", "WHAT", "WHERE", "WHEN", "WHY", "WHICH", "HOWAREYOU"}
 
 
 def _format_time_phrase(tokens: list[str]) -> str:
@@ -48,12 +49,70 @@ def _format_time_phrase(tokens: list[str]) -> str:
     return ""
 
 
-def reconstruct_clinical_english(glosses: Sequence[str]) -> str:
-    """Reconstruct natural clinical English from ISL glosses using generic grammar rules.
+def _negate_statement(sentence: str) -> str:
+    """Insert 'not' after the first auxiliary/copula without altering content words."""
+    if not sentence:
+        return sentence
+    if sentence.startswith("Patient signed: "):
+        return sentence.replace("Patient signed: ", "Patient signed (negated): ", 1)
+    for aux in (" have been ", " has been ", " am ", " is ", " are ", " was ", " were "):
+        if aux in sentence:
+            if aux == " have been ":
+                return sentence.replace(" have been ", " have not been ", 1)
+            if aux == " has been ":
+                return sentence.replace(" has been ", " has not been ", 1)
+            return sentence.replace(aux, f"{aux.rstrip()} not ", 1)
+    return f"No, {sentence[0].lower()}{sentence[1:]}"
+
+
+def _to_yn_question(sentence: str) -> str:
+    """Convert declarative statement to Yes/No question by subject-auxiliary inversion."""
+    body = sentence.rstrip(".?!")
+    if body.startswith("Patient signed: "):
+        gloss_part = body.replace("Patient signed: ", "", 1)
+        return f"Are you asking about {gloss_part}?"
+    for aux in (" have been ", " has been ", " am ", " is ", " are ", " was ", " were "):
+        if aux in body:
+            subj, pred = body.split(aux, 1)
+            subj_lower = subj if subj == "I" else f"{subj[0].lower()}{subj[1:]}"
+            if aux == " have been ":
+                return f"Have {subj_lower} been {pred}?"
+            if aux == " has been ":
+                return f"Has {subj_lower} been {pred}?"
+            cap_aux = aux.strip().capitalize()
+            return f"{cap_aux} {subj_lower} {pred}?"
+    return f"Is it {body[0].lower()}{body[1:]}?"
+
+
+def _extract_nmm_fields(nmm: Sequence[Any] | None) -> dict[str, tuple[float, bool]]:
+    out: dict[str, tuple[float, bool]] = {}
+    if not nmm:
+        return out
+    for item in nmm:
+        if isinstance(item, dict):
+            t = str(item.get("type", ""))
+            c = float(item.get("confidence", 0.0))
+            p = bool(item.get("possible", False))
+        else:
+            t = str(getattr(item, "type", ""))
+            c = float(getattr(item, "confidence", 0.0))
+            p = bool(getattr(item, "possible", False))
+        if t:
+            prev = out.get(t)
+            if prev is None or c > prev[0]:
+                out[t] = (c, p)
+    return out
+
+
+def reconstruct_clinical_english(
+    glosses: Sequence[str],
+    nmm: Sequence[Any] | None = None,
+) -> str:
+    """Reconstruct natural clinical English from ISL glosses + optional NMM cues.
 
     Adds only function words (copula, tense auxiliaries, possessives, articles,
-    prepositions, and conjunctions). Never uses a hard-coded phrase lookup table
-    and never invents content words.
+    prepositions, conjunctions, and negation/question auxiliaries).
+    Never invents content words and never drops raw glosses.
     """
     cleaned = [g.strip().upper() for g in glosses if g and g.strip().upper() != "NO_SIGN"]
     if not cleaned:
@@ -63,77 +122,121 @@ def reconstruct_clinical_english(glosses: Sequence[str]) -> str:
     is_past = "YESTERDAY" in gloss_set
     has_duration = any(w in gloss_set for w in WEEKDAYS) and "TODAY" in gloss_set
 
-    # Greeting / thank-you prefix (e.g., THANKYOU DOCTOR MEDICINE GOOD)
+    statement = ""
     if "THANKYOU" in gloss_set:
         prefix = "Thank you doctor" if "DOCTOR" in gloss_set else "Thank you"
         rest = [g for g in cleaned if g not in {"THANKYOU", "DOCTOR"}]
         if not rest:
-            return f"{prefix}."
-        if "MEDICINE" in rest:
+            statement = f"{prefix}."
+        elif "MEDICINE" in rest:
             adjs = [g.lower() for g in rest if g in STATE_ADJECTIVES]
             if adjs:
                 copula = "was" if is_past else "is"
-                return f"{prefix}, the medicine {copula} {' and '.join(adjs)}."
-        return f"{prefix}, {' '.join(g.lower() for g in rest)}."
-
-    # Subject selection (pronoun or family noun)
-    subj_pronouns = [g for g in cleaned if g in PRONOUNS]
-    family_nouns = [g for g in cleaned if g in FAMILY_NOUNS]
-    age_mods = [g.lower() for g in cleaned if g in AGE_MODIFIERS]
-
-    subject = ""
-    is_first_person_sg = False
-    if family_nouns:
-        fam = family_nouns[0].lower()
-        mod = f"{age_mods[0]} " if age_mods else ""
-        subject = f"My {mod}{fam}"
-    elif subj_pronouns:
-        p = subj_pronouns[0]
-        if p == "I" and "MEDICINE" in gloss_set and not any(g in STATE_ADJECTIVES for g in cleaned):
-            subject = "My medicine"
-        elif p == "I":
-            subject = "I"
-            is_first_person_sg = True
-        else:
-            subject = p.capitalize()
-    elif "MEDICINE" in gloss_set:
-        subject = "The medicine"
+                statement = f"{prefix}, the medicine {copula} {' and '.join(adjs)}."
+        if not statement:
+            statement = f"{prefix}, {' '.join(g.lower() for g in rest)}."
     else:
-        return f"Patient signed: {' '.join(cleaned)}."
+        subj_pronouns = [g for g in cleaned if g in PRONOUNS]
+        family_nouns = [g for g in cleaned if g in FAMILY_NOUNS]
+        age_mods = [g.lower() for g in cleaned if g in AGE_MODIFIERS]
 
-    # Copula selection (function words only)
-    if has_duration:
-        copula = "have been" if (is_first_person_sg or subject in ("You", "We", "They")) else "has been"
-    elif is_past:
-        copula = "was" if (is_first_person_sg or subject.startswith("My ") or subject in ("He", "She", "It", "The medicine")) else "were"
-    else:
-        if is_first_person_sg:
-            copula = "am"
-        elif subject in ("You", "We", "They"):
-            copula = "are"
+        subject = ""
+        is_first_person_sg = False
+        if family_nouns:
+            fam = family_nouns[0].lower()
+            mod = f"{age_mods[0]} " if age_mods else ""
+            subject = f"My {mod}{fam}"
+        elif subj_pronouns:
+            p = subj_pronouns[0]
+            if p == "I" and "MEDICINE" in gloss_set and not any(g in STATE_ADJECTIVES for g in cleaned):
+                subject = "My medicine"
+            elif p == "I":
+                subject = "I"
+                is_first_person_sg = True
+            else:
+                subject = p.capitalize()
+        elif "MEDICINE" in gloss_set:
+            subject = "The medicine"
         else:
-            copula = "is"
+            statement = f"Patient signed: {' '.join(cleaned)}."
 
-    # Predicates: adjectives, places, bed, companion doctor
-    pred_parts: list[str] = []
-    adjs = [g.lower() for g in cleaned if g in STATE_ADJECTIVES]
-    if adjs:
-        pred_parts.append(" and ".join(dict.fromkeys(adjs)))
+        if not statement:
+            if has_duration:
+                copula = "have been" if (is_first_person_sg or subject in ("You", "We", "They")) else "has been"
+            elif is_past:
+                copula = "was" if (is_first_person_sg or subject.startswith("My ") or subject in ("He", "She", "It", "The medicine")) else "were"
+            else:
+                if is_first_person_sg:
+                    copula = "am"
+                elif subject in ("You", "We", "They"):
+                    copula = "are"
+                else:
+                    copula = "is"
 
-    places = [g.lower() for g in cleaned if g in PLACES]
-    for pl in places:
-        pred_parts.append(f"at the {pl}")
+            pred_parts: list[str] = []
+            adjs = [g.lower() for g in cleaned if g in STATE_ADJECTIVES]
+            if adjs:
+                pred_parts.append(" and ".join(dict.fromkeys(adjs)))
 
-    if "BED" in gloss_set:
-        pred_parts.append("in bed")
+            places = [g.lower() for g in cleaned if g in PLACES]
+            for pl in places:
+                pred_parts.append(f"at the {pl}")
 
-    if "DOCTOR" in gloss_set and not "THANKYOU" in gloss_set:
-        pred_parts.append("with the doctor")
+            if "BED" in gloss_set:
+                pred_parts.append("in bed")
 
-    time_str = _format_time_phrase(cleaned)
+            if "DOCTOR" in gloss_set and "THANKYOU" not in gloss_set:
+                pred_parts.append("with the doctor")
 
-    components = [subject, copula] + pred_parts
-    if time_str:
-        components.append(time_str)
+            time_str = _format_time_phrase(cleaned)
+            components = [subject, copula] + pred_parts
+            if time_str:
+                components.append(time_str)
+            statement = " ".join(components).strip() + "."
 
-    return " ".join(components).strip() + "."
+    nmm_map = _extract_nmm_fields(nmm)
+    if not nmm_map:
+        return statement
+
+    neg_info = nmm_map.get("negation")
+    wh_info = nmm_map.get("wh_question")
+    yn_info = nmm_map.get("yn_question")
+
+    # Apply negation first if present, then question inversion if present
+    if wh_info is not None:
+        _, wh_possible = wh_info
+        wh_tokens = [g for g in cleaned if g in WH_WORDS]
+        if "HOWAREYOU" in wh_tokens:
+            q_form = "How are you?"
+        elif wh_tokens:
+            q_form = f"{wh_tokens[0].capitalize()} {statement[0].lower()}{statement[1:].rstrip('.')}?"
+        else:
+            q_form = f"Patient is asking a question: {' '.join(cleaned)}?"
+        if wh_possible:
+            return f"Patient may be asking: {q_form} (or statement: {statement})"
+        return q_form
+
+    if yn_info is not None and neg_info is not None:
+        _, yn_pos = yn_info
+        _, neg_pos = neg_info
+        neg_stmt = _negate_statement(statement)
+        q_neg = _to_yn_question(neg_stmt)
+        if yn_pos or neg_pos:
+            return f"Patient may be asking: {q_neg} (or statement: {statement})"
+        return q_neg
+
+    if neg_info is not None:
+        _, neg_possible = neg_info
+        neg_stmt = _negate_statement(statement)
+        if neg_possible:
+            return f"Patient may be saying: {neg_stmt} (or statement: {statement})"
+        return neg_stmt
+
+    if yn_info is not None:
+        _, yn_possible = yn_info
+        q_form = _to_yn_question(statement)
+        if yn_possible:
+            return f"Patient may be asking: {q_form} (or statement: {statement})"
+        return q_form
+
+    return statement

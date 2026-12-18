@@ -8,10 +8,13 @@ import {
 } from '../components/LatencyOverlay';
 import { VideoCall } from '../components/VideoCall';
 import {
+  FaceQuality,
   InferenceMessage,
   InferenceWsClient,
   InferenceWsStatus,
   IslPredictionPayload,
+  LandmarkAckPayload,
+  NmmTag,
 } from '../services/inferenceWs';
 import {
   DoctorSpeechRecognizer,
@@ -30,6 +33,10 @@ export function Doctor() {
 
   const [inferenceStatus, setInferenceStatus] = useState<InferenceWsStatus>('disconnected');
   const [activeGlosses, setActiveGlosses] = useState<string[]>([]);
+  const [activeNmm, setActiveNmm] = useState<NmmTag[]>([]);
+  const [faceQuality, setFaceQuality] = useState<FaceQuality>('uncalibrated');
+  const [nmmZScores, setNmmZScores] = useState<LandmarkAckPayload['nmm_zscores']>();
+  const [lastFrameNmmMs, setLastFrameNmmMs] = useState<number | null>(null);
   const [history, setHistory] = useState<IslPredictionPayload[]>([]);
   const [ttsEnabled, setTtsEnabled] = useState(true);
   const [sttListening, setSttListening] = useState(false);
@@ -67,10 +74,19 @@ export function Doctor() {
       onMessage: (msg: InferenceMessage) => {
         if (msg.type === 'landmark_ack') {
           setActiveGlosses(msg.active_glosses);
+          if (msg.active_nmm) setActiveNmm(msg.active_nmm);
+          if (msg.face_quality) setFaceQuality(msg.face_quality);
+          if (msg.nmm_zscores) setNmmZScores(msg.nmm_zscores);
+          if (msg.nmm_ms !== undefined) setLastFrameNmmMs(msg.nmm_ms);
         } else if (msg.type === 'partial_glosses') {
           setActiveGlosses(msg.glosses);
         } else if (msg.type === 'isl_prediction') {
           setActiveGlosses([]);
+          setActiveNmm([]);
+          if (msg.face_quality) setFaceQuality(msg.face_quality);
+          if (msg.timestamps?.t_nmm_ms !== undefined) {
+            setLastFrameNmmMs(msg.timestamps.t_nmm_ms);
+          }
           const tRecv = Date.now();
           const doctorOffset = client.getClockOffsetMs();
           const baseTimestamps = { ...msg.timestamps, t_recv: tRecv };
@@ -85,8 +101,17 @@ export function Doctor() {
             setP2dLatencyMs(msg.latency_ms);
           }
 
+          const hasPossibleMeaningNmm = Boolean(
+            msg.nmm?.some(
+              (t) =>
+                t.possible &&
+                (t.type === 'yn_question' || t.type === 'wh_question' || t.type === 'negation')
+            )
+          );
+
           if (
-            (msg.status === 'confirmed_auto' || msg.status === 'needs_confirmation') &&
+            (msg.status === 'confirmed_auto' ||
+              (msg.status === 'needs_confirmation' && !hasPossibleMeaningNmm)) &&
             ttsEnabledRef.current
           ) {
             speakClinicalText(msg.sentence, (tTtsStart) => {
@@ -170,6 +195,8 @@ export function Doctor() {
 
       <DoctorPanel
         activeGlosses={activeGlosses}
+        activeNmm={activeNmm}
+        faceQuality={faceQuality}
         latestPrediction={history[0] ?? null}
         history={history}
         ttsEnabled={ttsEnabled}
@@ -192,6 +219,10 @@ export function Doctor() {
         visible={showLatencyOverlay}
         samples={latencySamples}
         doctorClockOffsetMs={clientRef.current?.getClockOffsetMs() ?? 0}
+        nmmZScores={nmmZScores}
+        nmmTags={activeNmm.length > 0 ? activeNmm : (history[0]?.nmm ?? [])}
+        faceQuality={faceQuality}
+        lastFrameNmmMs={lastFrameNmmMs}
         onClose={() => setShowLatencyOverlay(false)}
       />
     </main>

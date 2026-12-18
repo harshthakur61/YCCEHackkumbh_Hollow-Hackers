@@ -2,6 +2,7 @@ import {
   FaceLandmarker,
   FilesetResolver,
   HandLandmarker,
+  Matrix,
   NormalizedLandmark,
   PoseLandmarker,
 } from '@mediapipe/tasks-vision';
@@ -9,6 +10,9 @@ import {
 export const FEATURE_DIM_WITH_FACE = 152;
 export const FEATURE_DIM_NO_FACE = 144;
 export const FEATURE_DIM = FEATURE_DIM_WITH_FACE;
+export const NMM_DIM = 20;
+export const NMM_MAX_YAW_DEG = 35;
+export const NMM_MAX_PITCH_DEG = 30;
 
 export function getFeatureDim(includeFace: boolean): number {
   return includeFace ? FEATURE_DIM_WITH_FACE : FEATURE_DIM_NO_FACE;
@@ -21,6 +25,25 @@ export const FACE_BLENDSHAPE_KEYS = [
   'jawOpen',
   'mouthSmileLeft',
   'mouthSmileRight',
+] as const;
+
+export const NMM_BLENDSHAPE_KEYS = [
+  'browInnerUp',
+  'browOuterUpLeft',
+  'browOuterUpRight',
+  'browDownLeft',
+  'browDownRight',
+  'eyeWideLeft',
+  'eyeWideRight',
+  'eyeSquintLeft',
+  'eyeSquintRight',
+  'jawOpen',
+  'mouthFrownLeft',
+  'mouthFrownRight',
+  'mouthSmileLeft',
+  'mouthSmileRight',
+  'mouthPucker',
+  'cheekPuff',
 ] as const;
 
 export const UPPER_POSE_INDICES = [11, 12, 13, 14, 15, 16] as const;
@@ -40,6 +63,7 @@ export interface HolisticFrameResult {
   faceLandmarks: NormalizedLandmark[];
   faceBlendshapes: Map<string, number>;
   features: number[];
+  nmmFeatures: number[];
 }
 
 export class MediaPipeExtractor {
@@ -86,6 +110,7 @@ export class MediaPipeExtractor {
           runningMode: 'VIDEO',
           numFaces: 1,
           outputFaceBlendshapes: true,
+          outputFacialTransformationMatrixes: true,
           minFaceDetectionConfidence: 0.45,
           minFacePresenceConfidence: 0.45,
           minTrackingConfidence: 0.45,
@@ -118,6 +143,7 @@ export class MediaPipeExtractor {
     const hands = handRes.landmarks ?? [];
     const pose = poseRes.landmarks?.[0] ?? [];
     const faceLandmarks = faceRes?.faceLandmarks?.[0] ?? [];
+    const faceMatrix = faceRes?.facialTransformationMatrixes?.[0];
 
     const blendMap = new Map<string, number>();
     const categories = faceRes?.faceBlendshapes?.[0]?.categories ?? [];
@@ -132,7 +158,10 @@ export class MediaPipeExtractor {
       blendMap,
       this.includeFace
     );
-    return { hands, pose, faceLandmarks, faceBlendshapes: blendMap, features };
+    const nmmFeatures = this.includeFace
+      ? buildNmmFeatureVector(faceLandmarks, blendMap, faceMatrix)
+      : [];
+    return { hands, pose, faceLandmarks, faceBlendshapes: blendMap, features, nmmFeatures };
   }
 
   close(): void {
@@ -144,6 +173,76 @@ export class MediaPipeExtractor {
     this.faceLandmarker = null;
     this.initPromise = null;
   }
+}
+
+/**
+ * Extract (yawDeg, pitchDeg, rollDeg) from MediaPipe 4x4 transformation matrix.
+ * Handles column-major MatrixData (default proto packing) vs row-major transparently.
+ */
+export function extractHeadPoseEuler(matrix?: Matrix): {
+  yawDeg: number;
+  pitchDeg: number;
+  rollDeg: number;
+} {
+  if (!matrix || !matrix.data || matrix.data.length < 16) {
+    return { yawDeg: 0, pitchDeg: 0, rollDeg: 0 };
+  }
+  const d = matrix.data;
+  // Detect column-major (d[3]=0, d[7]=0, d[11]=0 and translation in d[12..14])
+  const isRowMajor =
+    Math.abs(d[12]) < 1e-3 &&
+    Math.abs(d[13]) < 1e-3 &&
+    Math.abs(d[14]) < 1e-3 &&
+    (Math.abs(d[3]) > 1e-3 || Math.abs(d[7]) > 1e-3 || Math.abs(d[11]) > 1e-3);
+  const at = (r: number, c: number) => (isRowMajor ? d[r * 4 + c] : d[c * 4 + r]);
+
+  const r00 = at(0, 0);
+  const r10 = at(1, 0);
+  const r11 = at(1, 1);
+  const r12 = at(1, 2);
+  const r20 = at(2, 0);
+  const r21 = at(2, 1);
+  const r22 = at(2, 2);
+
+  const sy = Math.hypot(r00, r10);
+  const singular = sy < 1e-6;
+  const pitchRad = singular ? Math.atan2(-r12, r11) : Math.atan2(r21, r22);
+  const yawRad = Math.atan2(-r20, sy);
+  const rollRad = singular ? 0 : Math.atan2(r10, r00);
+
+  const radToDeg = 180 / Math.PI;
+  return {
+    yawDeg: Number.isFinite(yawRad) ? yawRad * radToDeg : 0,
+    pitchDeg: Number.isFinite(pitchRad) ? pitchRad * radToDeg : 0,
+    rollDeg: Number.isFinite(rollRad) ? rollRad * radToDeg : 0,
+  };
+}
+
+/**
+ * Separate 20-dim NMM vector: 16 blendshapes + 3 Euler head angles + 1 face_present gate.
+ */
+export function buildNmmFeatureVector(
+  faceLandmarks: NormalizedLandmark[],
+  blendshapes: Map<string, number>,
+  matrix?: Matrix
+): number[] {
+  const out = new Array<number>(NMM_DIM).fill(0);
+  let offset = 0;
+  for (const key of NMM_BLENDSHAPE_KEYS) {
+    out[offset++] = blendshapes.get(key) ?? 0;
+  }
+
+  const { yawDeg, pitchDeg, rollDeg } = extractHeadPoseEuler(matrix);
+  out[offset++] = yawDeg;
+  out[offset++] = pitchDeg;
+  out[offset++] = rollDeg;
+
+  const hasFace = faceLandmarks.length > 0 && blendshapes.size > 0;
+  const withinLimits =
+    Math.abs(yawDeg) <= NMM_MAX_YAW_DEG && Math.abs(pitchDeg) <= NMM_MAX_PITCH_DEG;
+  out[offset++] = hasFace && withinLimits ? 1.0 : 0.0;
+
+  return out.map((v) => (Number.isFinite(v) ? v : 0));
 }
 
 /**

@@ -4,6 +4,24 @@ export type InferenceWsStatus = 'disconnected' | 'connecting' | 'connected' | 'e
 
 export type PredictionStatus = 'confirmed_auto' | 'needs_confirmation' | 'unknown';
 
+export type NmmTagType =
+  | 'yn_question'
+  | 'wh_question'
+  | 'negation'
+  | 'emphasis'
+  | 'affirmation';
+
+export interface NmmTag {
+  type: NmmTagType;
+  confidence: number;
+  possible?: boolean;
+  evidence: string;
+  t_start: number;
+  t_end: number;
+}
+
+export type FaceQuality = 'ok' | 'unavailable' | 'uncalibrated';
+
 export interface FrameTimestamps {
   t_capture?: number;
   t_mp_done?: number;
@@ -12,6 +30,7 @@ export interface FrameTimestamps {
   t_ws_recv?: number;
   t_model_start?: number;
   t_model_end?: number;
+  t_nmm_ms?: number;
   t_gloss_emit?: number;
   t_clinical_done?: number;
   t_recv?: number;
@@ -23,19 +42,35 @@ export interface IslPredictionPayload {
   frame_id?: number;
   timestamps?: FrameTimestamps;
   glosses: string[];
+  raw_glosses?: string[];
+  statement_sentence?: string;
   sentence: string;
   confidence: number;
   status: PredictionStatus;
+  nmm?: NmmTag[];
+  face_quality?: FaceQuality;
   latency_ms: number;
   timestamp: number;
 }
 
 export interface LandmarkAckPayload {
   type: 'landmark_ack';
+  frame_id?: number;
   sequence_number: number;
   frame_timestamp: number;
   server_timestamp: number;
   inference_ms: number;
+  nmm_ms?: number;
+  face_quality?: FaceQuality;
+  nmm_zscores?: {
+    browRaise: number;
+    browFurrow: number;
+    eyeWide: number;
+    jawOpen: number;
+    yawDeg: number;
+    pitchDeg: number;
+  };
+  active_nmm?: NmmTag[];
   state: string;
   motion_energy: number;
   active_glosses: string[];
@@ -82,6 +117,51 @@ export function getInferenceWsUrl(roomId: string, role: PeerRole): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const base = customBase ? customBase.replace(/\/$/, '') : `${protocol}//${window.location.host}`;
   return `${base}/ws/inference/${encodeURIComponent(roomId)}?role=${encodeURIComponent(role)}`;
+}
+
+export function encodeBinaryMed5Frame(
+  sequenceNumber: number,
+  features: number[],
+  nmmFeatures: number[],
+  timestamps: {
+    t_capture: number;
+    t_mp_done: number;
+    t_ws_send: number;
+    t_clock_offset_ms: number;
+  }
+): ArrayBuffer {
+  const dim = features.length;
+  const nmmDim = nmmFeatures.length;
+  const headerBytes = 48;
+  const buffer = new ArrayBuffer(headerBytes + (dim + nmmDim) * 4);
+  const view = new DataView(buffer);
+
+  view.setUint8(0, 0x4d); // 'M'
+  view.setUint8(1, 0x45); // 'E'
+  view.setUint8(2, 0x44); // 'D'
+  view.setUint8(3, 0x35); // '5'
+  view.setUint8(4, 2); // version 2
+  view.setUint8(5, (dim === 152 ? 1 : 0) | (nmmDim > 0 ? 2 : 0));
+  view.setUint16(6, dim, true);
+  view.setUint16(8, nmmDim, true);
+  view.setUint16(10, 0, true); // reserved
+  view.setUint32(12, sequenceNumber >>> 0, true);
+  view.setFloat64(16, timestamps.t_capture, true);
+  view.setFloat64(24, timestamps.t_mp_done, true);
+  view.setFloat64(32, timestamps.t_ws_send, true);
+  view.setFloat64(40, timestamps.t_clock_offset_ms, true);
+
+  const featView = new Float32Array(buffer, headerBytes, dim);
+  for (let i = 0; i < dim; i++) {
+    featView[i] = features[i];
+  }
+  if (nmmDim > 0) {
+    const nmmView = new Float32Array(buffer, headerBytes + dim * 4, nmmDim);
+    for (let i = 0; i < nmmDim; i++) {
+      nmmView[i] = nmmFeatures[i];
+    }
+  }
+  return buffer;
 }
 
 export function encodeBinaryLandmarks(
@@ -225,11 +305,21 @@ export class InferenceWsClient {
     this.syncTimer = window.setInterval(sendSample, 60);
   }
 
+  sendNmmCalibration(mean: number[], std: number[]): boolean {
+    return this.send({
+      type: 'nmm_calibration',
+      mean,
+      std,
+      timestamp: Date.now(),
+    });
+  }
+
   sendLandmarks(
     sequenceNumber: number,
     features: number[],
     timestamps?: { t_capture: number; t_mp_done: number },
-    useBinary = true
+    useBinary = true,
+    nmmFeatures: number[] = []
   ): boolean {
     const tWsSend = Date.now();
     const tsObj = {
@@ -240,7 +330,11 @@ export class InferenceWsClient {
     };
 
     if (useBinary && this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(encodeBinaryLandmarks(sequenceNumber, features, tsObj));
+      const buf =
+        nmmFeatures.length > 0
+          ? encodeBinaryMed5Frame(sequenceNumber, features, nmmFeatures, tsObj)
+          : encodeBinaryLandmarks(sequenceNumber, features, tsObj);
+      this.ws.send(buf);
       return true;
     }
 
@@ -252,6 +346,7 @@ export class InferenceWsClient {
       sequence_number: sequenceNumber,
       timestamps: tsObj,
       features,
+      ...(nmmFeatures.length > 0 ? { nmm_features: nmmFeatures } : {}),
     });
   }
 

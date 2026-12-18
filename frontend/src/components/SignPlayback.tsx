@@ -57,13 +57,31 @@ function hashGloss(gloss: string): number {
   return h;
 }
 
+type AvatarExpression = 'neutral' | 'question' | 'negation';
+
+function inferAvatarExpression(text: string): AvatarExpression {
+  const clean = text.trim().toLowerCase();
+  if (!clean) return 'neutral';
+  if (
+    clean.includes('?') ||
+    /^(are|do|does|did|is|can|will|what|where|when|why|how|which)\b/.test(clean)
+  ) {
+    return 'question';
+  }
+  if (/\b(not|do not|don't|no|never)\b/.test(clean)) {
+    return 'negation';
+  }
+  return 'neutral';
+}
+
 function drawAvatarFrame(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
   gloss: string,
   phaseT: number,
-  recordedPose?: number[]
+  recordedPose?: number[],
+  expression: AvatarExpression = 'neutral'
 ): void {
   ctx.clearRect(0, 0, w, h);
 
@@ -83,8 +101,15 @@ function drawAvatarFrame(
     cy + ny * scale,
   ];
 
-  // Head
-  const [hx, hy] = toCanvas(0, -0.52);
+  // Head (slight tilt on questions, horizontal shake on negation)
+  const headShakeX =
+    expression === 'negation' ? Math.sin(phaseT * Math.PI * 6) * scale * 0.05 : 0;
+  const headTiltX = expression === 'question' ? scale * 0.025 : 0;
+  const headForwardY = expression === 'question' ? scale * 0.015 : 0;
+  const [baseHx, baseHy] = toCanvas(0, -0.52);
+  const hx = baseHx + headShakeX + headTiltX;
+  const hy = baseHy + headForwardY;
+
   ctx.strokeStyle = '#34d399';
   ctx.fillStyle = 'rgba(16, 185, 129, 0.14)';
   ctx.lineWidth = 2.5;
@@ -96,9 +121,46 @@ function drawAvatarFrame(
   // Eyes
   ctx.fillStyle = '#a7f3d0';
   ctx.beginPath();
-  ctx.arc(hx - scale * 0.08, hy - scale * 0.03, 2.5, 0, Math.PI * 2);
-  ctx.arc(hx + scale * 0.08, hy - scale * 0.03, 2.5, 0, Math.PI * 2);
+  ctx.arc(hx - scale * 0.08, hy - scale * 0.03, expression === 'question' ? 3.0 : 2.5, 0, Math.PI * 2);
+  ctx.arc(hx + scale * 0.08, hy - scale * 0.03, expression === 'question' ? 3.0 : 2.5, 0, Math.PI * 2);
   ctx.fill();
+
+  // Eyebrows driven by NMM expression
+  ctx.strokeStyle = expression === 'question' ? '#7dd3fc' : expression === 'negation' ? '#fca5a5' : '#a7f3d0';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  if (expression === 'question') {
+    // Raised arched eyebrows
+    ctx.moveTo(hx - scale * 0.13, hy - scale * 0.10);
+    ctx.quadraticCurveTo(hx - scale * 0.08, hy - scale * 0.16, hx - scale * 0.03, hy - scale * 0.10);
+    ctx.moveTo(hx + scale * 0.03, hy - scale * 0.10);
+    ctx.quadraticCurveTo(hx + scale * 0.08, hy - scale * 0.16, hx + scale * 0.13, hy - scale * 0.10);
+  } else if (expression === 'negation') {
+    // Furrowed downward-slanted brows
+    ctx.moveTo(hx - scale * 0.13, hy - scale * 0.10);
+    ctx.lineTo(hx - scale * 0.03, hy - scale * 0.07);
+    ctx.moveTo(hx + scale * 0.13, hy - scale * 0.10);
+    ctx.lineTo(hx + scale * 0.03, hy - scale * 0.07);
+  } else {
+    ctx.moveTo(hx - scale * 0.12, hy - scale * 0.09);
+    ctx.lineTo(hx - scale * 0.04, hy - scale * 0.09);
+    ctx.moveTo(hx + scale * 0.04, hy - scale * 0.09);
+    ctx.lineTo(hx + scale * 0.12, hy - scale * 0.09);
+  }
+  ctx.stroke();
+
+  // Mouth driven by NMM expression
+  ctx.beginPath();
+  if (expression === 'question') {
+    ctx.ellipse(hx, hy + scale * 0.10, scale * 0.045, scale * 0.032, 0, 0, Math.PI * 2);
+  } else if (expression === 'negation') {
+    ctx.moveTo(hx - scale * 0.06, hy + scale * 0.11);
+    ctx.quadraticCurveTo(hx, hy + scale * 0.07, hx + scale * 0.06, hy + scale * 0.11);
+  } else {
+    ctx.moveTo(hx - scale * 0.05, hy + scale * 0.10);
+    ctx.lineTo(hx + scale * 0.05, hy + scale * 0.10);
+  }
+  ctx.stroke();
 
   if (recordedPose && recordedPose.length >= 144) {
     // Render recorded 152-dim normalized pose:
@@ -309,12 +371,13 @@ export function SignPlayback({ finalDoctorText }: SignPlaybackProps) {
           ? recordedSeq[Math.floor(phaseT * recordedSeq.length) % recordedSeq.length]
           : undefined;
 
-      drawAvatarFrame(ctx, canvas.width, canvas.height, currentGloss, phaseT, recordedPose);
+      const expression = inferAvatarExpression(finalDoctorText);
+      drawAvatarFrame(ctx, canvas.width, canvas.height, currentGloss, phaseT, recordedPose, expression);
     };
 
     rafId = requestAnimationFrame(render);
     return () => cancelAnimationFrame(rafId);
-  }, [videoAvailable, matched, activeGlossIdx, glossPoses]);
+  }, [videoAvailable, matched, activeGlossIdx, glossPoses, finalDoctorText]);
 
   const activeGloss = matched?.glosses[activeGlossIdx % Math.max(1, matched.glosses.length)];
 

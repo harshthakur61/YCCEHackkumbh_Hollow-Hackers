@@ -21,6 +21,14 @@ from prepare_include import (
     UPPER_POSE_INDICES,
     build_normalized_feature_vector,
 )
+from prepare_nmm import (
+    NMM_BLENDSHAPE_KEYS,
+    NMM_DIM,
+    NMM_MAX_PITCH_DEG,
+    NMM_MAX_YAW_DEG,
+    build_nmm_feature_vector,
+    extract_head_pose_euler,
+)
 
 
 @dataclass
@@ -80,7 +88,51 @@ def main() -> None:
     assert vec_144.shape == (144,)
     assert np.allclose(vec_144, vec_152[:144])
 
-    print("FEATURE_PARITY_TEST_OK (Python <-> TypeScript 152-dim & 144-dim)")
+    # 3. Verify NMM 20-dim layout, blendshape keys, Euler extraction & face limits
+    assert f"NMM_DIM = {NMM_DIM}" in ts_src
+    assert f"NMM_MAX_YAW_DEG = {int(NMM_MAX_YAW_DEG)}" in ts_src
+    assert f"NMM_MAX_PITCH_DEG = {int(NMM_MAX_PITCH_DEG)}" in ts_src
+    for key in NMM_BLENDSHAPE_KEYS:
+        assert f"'{key}'" in ts_src, f"Missing NMM blendshape key {key} in mediapipe.ts"
+
+    # Rotation matrix corresponding to ~15 deg yaw around Y axis
+    rad = np.deg2rad(15.0)
+    mat_yaw = np.array(
+        [
+            [np.cos(rad), 0.0, np.sin(rad), 1.0],
+            [0.0, 1.0, 0.0, 2.0],
+            [-np.sin(rad), 0.0, np.cos(rad), -50.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ],
+        dtype=np.float32,
+    )
+    yaw, pitch, roll = extract_head_pose_euler(mat_yaw)
+    assert np.isclose(yaw, 15.0, atol=1e-3), f"Expected yaw=15, got {yaw}"
+    assert np.isclose(pitch, 0.0, atol=1e-3)
+    assert np.isclose(roll, 0.0, atol=1e-3)
+
+    nmm_vec = build_nmm_feature_vector(face, {"browInnerUp": 0.65, "jawOpen": 0.30}, mat_yaw)
+    assert nmm_vec.shape == (20,)
+    assert np.isclose(nmm_vec[0], 0.65, atol=1e-5)  # browInnerUp at index 0
+    assert np.isclose(nmm_vec[9], 0.30, atol=1e-5)  # jawOpen at index 9
+    assert np.isclose(nmm_vec[16], 15.0, atol=1e-3)  # yaw_deg
+    assert nmm_vec[19] == 1.0  # face_present within +/-35 deg yaw
+
+    # Extreme yaw (>35 deg) must set face_present = 0.0
+    rad45 = np.deg2rad(45.0)
+    mat_45 = np.array(
+        [
+            [np.cos(rad45), 0.0, np.sin(rad45), 1.0],
+            [0.0, 1.0, 0.0, 2.0],
+            [-np.sin(rad45), 0.0, np.cos(rad45), -50.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ],
+        dtype=np.float32,
+    )
+    nmm_turned = build_nmm_feature_vector(face, {"browInnerUp": 0.65}, mat_45)
+    assert nmm_turned[19] == 0.0, "Turned face >35 deg must mark face_present=0.0"
+
+    print("FEATURE_PARITY_TEST_OK (Python <-> TypeScript 152-dim, 144-dim & 20-dim NMM)")
 
 
 if __name__ == "__main__":

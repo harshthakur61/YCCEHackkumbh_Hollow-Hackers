@@ -20,6 +20,8 @@ logs/
 *.onnx
 *.pt
 *.pth
+backend/models/mediapipe/
+*.task
 
 # OS
 .DS_Store

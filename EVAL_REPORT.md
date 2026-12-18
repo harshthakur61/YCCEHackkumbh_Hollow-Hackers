@@ -54,6 +54,23 @@ Measured via `backend/test_latency.py` replaying 3-sign chains from held-out INC
 
 ---
 
+### 3.4 Facial Non-Manual Marker (NMM) Evaluation (`--nmm`)
+> [!NOTE]
+> Positive webcam NMM clips (`backend/data/nmm/`) have **not** been collected yet; therefore per-class precision/recall/F1, confusion matrix, and rules-vs-learned comparison are explicitly marked **`not measured`**. All FP rates, latency overheads, and fusion outputs below are measured directly.
+
+| NMM Metric / Ablation | Measured Value | Notes |
+| :--- | :---: | :--- |
+| **Positive NMM Classification (Precision / Recall / F1 / Confusion Matrix)** | **`not measured`** | `0` consented webcam clips (`0` signers) under `backend/data/nmm/` |
+| **Rules vs. Learned Span Classifier (`train_nmm.py`)** | **`not measured`** | Requires `>= 12` clips across `>= 2` signers |
+| **INCLUDE Neutral-Face FP (Uncalibrated Pop. Baseline, `n=399` test clips)** | **`21.55%` any / `12.03%` meaning** | Population stats from `14,221` train frames; uncalibrated outputs capped `<= 0.68` (`possible`, no auto-TTS) |
+| **INCLUDE Neutral-Face FP (With First-10-Frame Mean Calibration, `n=397`)** | **`6.30%` any / `5.04%` strong** | **3.4x FP reduction** vs. uncalibrated baseline |
+| **Ablation: No Head-Pose Features (`yaw/pitch/roll` masked, `n=397`)** | **`3.27%` any** | Removes residual head-motion FP on neutral isolated signs |
+| **Deterministic Phrase + Safety Fusion (`5` cases)** | **`5 / 5` passed** | Statement, `yn_question`, `wh_question`, `negation`, & weak/`possible` confirmation holdout (`should_tts=False`) |
+| **Scripted `/ws/inference` `'MED5'` Replay (`I SICK`)** | **`3 / 3` passed** | `"I am sick."` (`3 ms`), `"Am I sick?"` (`2 ms`), `"I am not sick."` (`3 ms`) |
+| **NMM Per-Frame Overhead (`500` frames)** | **`0.0038 ms` mean (`0.0045 ms` p95)** | Span finalization over WS `'MED5'`: `0.313–0.748 ms` (`< 10 ms` budget) |
+
+---
+
 ## 4. Ablation & Failure Analysis
 
 ### 4.1 Real-Run Ablations (Official INCLUDE Test Split)
@@ -69,6 +86,7 @@ Measured via `backend/test_latency.py` replaying 3-sign chains from held-out INC
 1. **Domain Shift (Dataset vs. Live Webcam):** INCLUDE videos are recorded under controlled framing/lighting; live hackathon/clinic webcams have variable lighting, camera angles, and clothing contrast.
 2. **Continuous Chaining Drop (`73.04%` isolated → `62.22%` GER):** Short, low-motion signs (e.g., `I`, `TODAY`) can dip below `MOTION_ACTIVE_THRESHOLD = 0.015` or miss `AGREE_N = 2` consecutive hits during synthetic transitions, causing omissions in chained phrases.
 3. **Cross-Machine Browser Variance:** Live 2-laptop P2D/D2P latency depends on local Wi-Fi jitter and Web Speech API (`en-IN`) endpointing delay on the Doctor's browser.
+4. **NMM Calibration, Occlusion & Signer Validation:** If hands briefly occlude the face or head yaw/pitch exceeds `±35°` / `±30°`, face quality gates to `unavailable` and suppresses NMM tags; furthermore, the configurable NMM rules (`yn_question` brow raise, `wh_question` brow furrow, `negation` head shake) await validation and potential retraining with fluent ISL signers.
 
 ---
 
@@ -82,7 +100,7 @@ Measured via `backend/test_latency.py` replaying 3-sign chains from held-out INC
 
 ## 6. Single-Command Reproduction
 ```bash
-backend/.venv/bin/python evaluation/metrics.py --seed 42
+backend/.venv/bin/python evaluation/metrics.py --seed 42 --nmm
 ```
 
 ---

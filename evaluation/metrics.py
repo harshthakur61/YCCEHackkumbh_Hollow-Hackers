@@ -26,7 +26,16 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from clinical import reconstruct_clinical_english
+from confidence import gate_prediction
 from config import WINDOW
+from nmm import (
+    IDX_FACE_PRESENT,
+    IDX_PITCH_DEG,
+    IDX_ROLL_DEG,
+    IDX_YAW_DEG,
+    NmmDetector,
+    NmmTag,
+)
 from recognition import (
     CLINICAL_MODEL_PATH,
     FEATURE_DIM,
@@ -211,10 +220,212 @@ def eval_nosign_rejection(recognizer: ContinuousISLRecognizer, dim: int) -> dict
     }
 
 
+def eval_nmm_suite(seed: int) -> dict[str, object]:
+    """Evaluate NMM detection, INCLUDE neutral-face FP rate, ablations, fusion & overhead."""
+    set_deterministic_seed(seed)
+    nmm_data_dir = BACKEND_DIR / "data" / "nmm"
+    nmm_test_dir = INCLUDE_DIR / "nmm_20" / "test"
+
+    # 1. Recorded NMM data check (per-class P/R/F1 on signer-independent split if present)
+    recorded_clips = []
+    if nmm_data_dir.exists():
+        for cond_dir in sorted(nmm_data_dir.iterdir()):
+            if not cond_dir.is_dir():
+                continue
+            for npy_path in sorted(cond_dir.glob("*.npy")):
+                meta_path = npy_path.with_suffix(".json")
+                if not meta_path.exists():
+                    continue
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                if meta.get("consent_given"):
+                    recorded_clips.append((npy_path, cond_dir.name, str(meta.get("signer_id", "unknown")), meta))
+
+    signers = sorted({s for _, _, s, _ in recorded_clips})
+    if len(recorded_clips) < 12 or len(signers) < 2:
+        recorded_metrics: dict[str, object] = {
+            "status": "not measured",
+            "reason": "No sufficient multi-signer consented webcam NMM dataset recorded yet under backend/data/nmm/",
+            "num_clips": len(recorded_clips),
+            "num_signers": len(signers),
+            "per_class_f1": "not measured",
+            "confusion_matrix": "not measured",
+            "learned_vs_rules": "not measured",
+        }
+    else:
+        val_signer = signers[-1]
+        classes = ["yn_question", "wh_question", "negation", "statement"]
+        cm = {c: {p: 0 for p in classes} for c in classes}
+        det_eval = NmmDetector()
+        for npy_path, cond, sp_signer, meta in recorded_clips:
+            if sp_signer != val_signer:
+                continue
+            arr = np.load(npy_path).astype(np.float32)
+            det_eval.reset_calibration()
+            if meta.get("calibration_mean") and meta.get("calibration_std"):
+                det_eval.set_calibration(meta["calibration_mean"], meta["calibration_std"])
+            ts = [i * 66 for i in range(len(arr))]
+            tags, _ = det_eval.evaluate_span(arr, ts, glosses=meta.get("glosses", []))
+            meaning = [t for t in tags if t.type in {"yn_question", "wh_question", "negation"}]
+            pred = meaning[0].type if meaning else "statement"
+            true_c = cond if cond in classes else "statement"
+            cm[true_c][pred] += 1
+
+        per_class = {}
+        for c in classes:
+            tp = cm[c][c]
+            fp = sum(cm[t][c] for t in classes if t != c)
+            fn = sum(cm[c][p] for p in classes if p != c)
+            prec = tp / (tp + fp) if (tp + fp) > 0 else 0.0
+            rec = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+            f1 = (2 * prec * rec / (prec + rec)) if (prec + rec) > 0 else 0.0
+            per_class[c] = {"precision": round(prec, 4), "recall": round(rec, 4), "f1": round(f1, 4)}
+
+        recorded_metrics = {
+            "status": "measured",
+            "num_clips": len(recorded_clips),
+            "num_signers": len(signers),
+            "val_signer": val_signer,
+            "per_class": per_class,
+            "confusion_matrix": cm,
+            "learned_vs_rules": "not measured (learned model skipped or no baseline gain)" if not (BACKEND_DIR / "models" / "nmm_classifier.pt").exists() else "model_present",
+        }
+
+    # 2. Neutral-face false-positive rate on INCLUDE test split
+    test_npys = sorted(nmm_test_dir.rglob("*.npy")) if nmm_test_dir.exists() else []
+    det_uncal = NmmDetector()
+    det_cal = NmmDetector()
+    det_no_pose = NmmDetector()
+
+    eligible_clips = 0
+    uncal_any_fp = 0
+    uncal_meaning_fp = 0
+    cal_any_fp = 0
+    cal_strong_fp = 0
+    no_pose_any_fp = 0
+    cal_eligible = 0
+    uncal_tag_counts: dict[str, int] = {}
+
+    for p in test_npys:
+        arr = np.load(p).astype(np.float32)
+        if arr.ndim != 2 or arr.shape[1] != 20:
+            continue
+        valid_idx = np.where(arr[:, IDX_FACE_PRESENT] > 0.5)[0]
+        if len(valid_idx) < 5:
+            continue
+        eligible_clips += 1
+        ts = [int(i * (1000.0 / 15.0)) for i in range(len(arr))]
+
+        # Uncalibrated population baseline
+        tags_u, _ = det_uncal.evaluate_span(arr, ts, glosses=[])
+        if tags_u:
+            uncal_any_fp += 1
+            for t in tags_u:
+                uncal_tag_counts[t.type] = uncal_tag_counts.get(t.type, 0) + 1
+            if any(t.type in {"yn_question", "wh_question", "negation"} for t in tags_u):
+                uncal_meaning_fp += 1
+
+        # Simulated per-clip neutral calibration (first 10 valid frames mean, stabilized with max(clip_std, pop_std))
+        if len(valid_idx) >= 18:
+            cal_eligible += 1
+            calib_rows = arr[valid_idx[:10], :19]
+            mean_c = calib_rows.mean(axis=0)
+            std_c = np.maximum(calib_rows.std(axis=0), det_cal.pop_std)
+            det_cal.set_calibration(mean_c, std_c)
+            det_no_pose.set_calibration(mean_c, std_c)
+
+            rest_start = int(valid_idx[10])
+            rest_arr = arr[rest_start:]
+            rest_ts = ts[rest_start:]
+            tags_c, _ = det_cal.evaluate_span(rest_arr, rest_ts, glosses=[])
+            if tags_c:
+                cal_any_fp += 1
+                if any(not t.possible for t in tags_c):
+                    cal_strong_fp += 1
+
+            rest_no_pose = rest_arr.copy()
+            rest_no_pose[:, IDX_YAW_DEG] = float(mean_c[IDX_YAW_DEG])
+            rest_no_pose[:, IDX_PITCH_DEG] = float(mean_c[IDX_PITCH_DEG])
+            rest_no_pose[:, IDX_ROLL_DEG] = float(mean_c[IDX_ROLL_DEG])
+            tags_np, _ = det_no_pose.evaluate_span(rest_no_pose, rest_ts, glosses=[])
+            if tags_np:
+                no_pose_any_fp += 1
+
+    # 3. End-to-end deterministic phrase + safety fusion tests
+    phrase_cases = [
+        (["I", "SICK", "TODAY"], [], "I am sick today."),
+        (
+            ["I", "SICK", "TODAY"],
+            [NmmTag("yn_question", 0.88, False, "brow raise 2.1 sd", 0, 500)],
+            "Am I sick today?",
+        ),
+        (
+            ["I", "SICK", "TODAY"],
+            [NmmTag("wh_question", 0.85, False, "brow furrow 2.0 sd", 0, 500)],
+            "Patient is asking a question: I SICK TODAY?",
+        ),
+        (
+            ["I", "SICK", "TODAY"],
+            [NmmTag("negation", 0.86, False, "head shake 3 crossings", 0, 500)],
+            "I am not sick today.",
+        ),
+        (
+            ["I", "SICK", "TODAY"],
+            [NmmTag("yn_question", 0.56, True, "possible brow raise", 0, 500)],
+            "Patient may be asking: Am I sick today?",
+        ),
+    ]
+    e2e_results = []
+    for glosses, tags, expected_prefix in phrase_cases:
+        out_text = reconstruct_clinical_english(glosses, nmm=tags)
+        gate = gate_prediction(0.90, out_text, nmm_tags=tags)
+        ok = expected_prefix.lower() in out_text.lower()
+        if tags and tags[0].possible:
+            ok = ok and (gate.status == "needs_confirmation") and (not gate.should_tts)
+        e2e_results.append({"glosses": glosses, "output": out_text, "status": gate.status, "should_tts": gate.should_tts, "passed": ok})
+
+    # 4. Per-frame latency overhead benchmark (500 frames)
+    bench_det = NmmDetector()
+    bench_det.set_calibration([0.0] * 19, [0.05] * 16 + [2.0, 2.0, 2.0])
+    sample_vec = np.zeros((20,), dtype=np.float32)
+    sample_vec[IDX_FACE_PRESENT] = 1.0
+    frame_latencies = []
+    t_b = 1000
+    for _ in range(500):
+        t_b += 66
+        t0 = time.perf_counter()
+        bench_det.push_frame(sample_vec, t_b, collect=True)
+        frame_latencies.append((time.perf_counter() - t0) * 1000.0)
+
+    return {
+        "recorded_nmm": recorded_metrics,
+        "include_neutral_fp": {
+            "total_test_nmm_files": len(test_npys),
+            "eligible_face_clips": eligible_clips,
+            "uncalibrated_any_tag_fp_rate": round(uncal_any_fp / max(1, eligible_clips), 4),
+            "uncalibrated_meaning_tag_fp_rate": round(uncal_meaning_fp / max(1, eligible_clips), 4),
+            "uncalibrated_tag_counts": uncal_tag_counts,
+            "calibrated_eligible_clips": cal_eligible,
+            "calibrated_any_tag_fp_rate": round(cal_any_fp / max(1, cal_eligible), 4),
+            "calibrated_strong_tag_fp_rate": round(cal_strong_fp / max(1, cal_eligible), 4),
+            "ablation_no_head_pose_any_fp_rate": round(no_pose_any_fp / max(1, cal_eligible), 4),
+        },
+        "end_to_end_phrase_fusion": {
+            "all_passed": all(r["passed"] for r in e2e_results),
+            "cases": e2e_results,
+        },
+        "latency_overhead_ms": {
+            "mean": round(float(np.mean(frame_latencies)), 4),
+            "p50": round(float(np.percentile(frame_latencies, 50)), 4),
+            "p95": round(float(np.percentile(frame_latencies, 95)), 4),
+        },
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="MED-04 Full Held-Out INCLUDE Evaluation")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--multi-seed", action="store_true", help="Also run seeds 42..46")
+    parser.add_argument("--nmm", action="store_true", help="Also evaluate NMM module, FP rate, ablations & overhead")
     args = parser.parse_args()
 
     t_cold0 = time.perf_counter()
@@ -261,6 +472,7 @@ def main() -> None:
         }
 
     peak_rss_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024 * 1024)
+    nmm_res = eval_nmm_suite(args.seed) if args.nmm else None
     report = {
         "seed": args.seed,
         "device": str(recognizer.device),
@@ -274,6 +486,7 @@ def main() -> None:
         "nosign_rejection_test": nosign_res,
         "continuous_benchmark": cont_res,
         "multi_seed": multi_seed_summary,
+        "nmm_evaluation": nmm_res,
     }
 
     out_path = ROOT_DIR / "evaluation" / "latest_run.json"
@@ -290,6 +503,15 @@ def main() -> None:
     print(f"Continuous ({cont_res['covered_phrases']}/{cont_res['total_phrases']} phrases): GER={cont_res['gloss_error_rate']:.2%}, WER={cont_res['word_error_rate']:.2%}")
     if multi_seed_summary:
         print(f"5-Seed Summary: Top-1={multi_seed_summary['all_top1_mean_std']}, Clinical Top-1={multi_seed_summary['clinical_top1_mean_std']}, GER={multi_seed_summary['ger_mean_std']}")
+    if nmm_res:
+        fp = nmm_res["include_neutral_fp"]
+        lat = nmm_res["latency_overhead_ms"]
+        print("=== MED-04 NMM Evaluation ===")
+        print(f"Recorded Webcam NMM: {nmm_res['recorded_nmm']['status']} (clips={nmm_res['recorded_nmm']['num_clips']}, signers={nmm_res['recorded_nmm']['num_signers']})")
+        print(f"INCLUDE Neutral FP (uncalibrated, n={fp['eligible_face_clips']}): any={fp['uncalibrated_any_tag_fp_rate']:.2%}, meaning={fp['uncalibrated_meaning_tag_fp_rate']:.2%}")
+        print(f"INCLUDE Neutral FP (calibrated, n={fp['calibrated_eligible_clips']}): any={fp['calibrated_any_tag_fp_rate']:.2%}, strong={fp['calibrated_strong_tag_fp_rate']:.2%}, no_head_pose={fp['ablation_no_head_pose_any_fp_rate']:.2%}")
+        print(f"End-to-End Phrase Fusion Passed: {nmm_res['end_to_end_phrase_fusion']['all_passed']} ({len(nmm_res['end_to_end_phrase_fusion']['cases'])} cases)")
+        print(f"NMM Per-Frame Overhead: mean={lat['mean']} ms, p50={lat['p50']} ms, p95={lat['p95']} ms")
 
 
 if __name__ == "__main__":
