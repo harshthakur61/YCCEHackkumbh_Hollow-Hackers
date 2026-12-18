@@ -1,4 +1,4 @@
-"""M5-optimized continuous ISL temporal recognition engine."""
+"""M5-optimized continuous ISL sliding-window streaming recognition engine."""
 
 from __future__ import annotations
 
@@ -14,7 +14,20 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-FEATURE_DIM = 152  # 42*3 hands (126) + 6*3 upper pose (18) + 8 facial markers
+from config import (
+    AGREE_N,
+    COOLDOWN_MS,
+    EMA_ALPHA,
+    EMA_STEPS,
+    END_SILENCE_MS,
+    FEATURE_DIM_WITH_FACE,
+    MIN_EMIT_CONFIDENCE,
+    MOTION_ACTIVE_THRESHOLD,
+    STRIDE,
+    WINDOW,
+)
+
+FEATURE_DIM = FEATURE_DIM_WITH_FACE
 MODELS_DIR = Path(__file__).resolve().parent / "models"
 CLINICAL_MODEL_PATH = MODELS_DIR / "clinical_gru.pt"
 LABEL_MAP_PATH = MODELS_DIR / "label_map.json"
@@ -75,7 +88,6 @@ class ClinicalGRUModel(nn.Module):
         self.head = nn.Linear(hidden_size * 2, num_classes)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # x: (B, T, input_dim)
         h = self.proj(x)
         seq_out, _ = self.gru(h)
         mean_pool = seq_out.mean(dim=1)
@@ -99,38 +111,49 @@ class RecognitionOutput:
 
 
 class ContinuousISLRecognizer:
-    """Rolling-buffer continuous ISL recognizer with EMA smoothing & 1.2s gloss debouncing."""
+    """Sliding-window streaming ISL recognizer with AGREE_N agreement & END_SILENCE_MS."""
 
     def __init__(
         self,
         seed: int = 42,
-        window_size: int = 30,
-        buffer_capacity: int = 45,
-        motion_active_threshold: float = 0.015,
-        min_sign_frames: int = 8,
-        pause_frames_to_emit: int = 6,
-        gloss_cooldown_ms: int = 1200,
-        ema_alpha: float = 0.55,
+        window_size: int = WINDOW,
+        stride: int = STRIDE,
+        agree_n: int = AGREE_N,
+        cooldown_ms: int = COOLDOWN_MS,
+        end_silence_ms: int = END_SILENCE_MS,
+        motion_active_threshold: float = MOTION_ACTIVE_THRESHOLD,
+        min_emit_confidence: float = MIN_EMIT_CONFIDENCE,
+        ema_alpha: float = EMA_ALPHA,
+        expected_input_dim: int | None = None,
         model_path: Path = CLINICAL_MODEL_PATH,
         label_map_path: Path = LABEL_MAP_PATH,
     ) -> None:
         set_deterministic_seed(seed)
         self.device = select_device(prefer_mps=True)
         self.window_size = window_size
+        self.stride = max(1, stride)
+        self.agree_n = max(1, agree_n)
+        self.cooldown_ms = cooldown_ms
+        self.end_silence_ms = end_silence_ms
         self.motion_active_threshold = motion_active_threshold
-        self.min_sign_frames = min_sign_frames
-        self.pause_frames_to_emit = pause_frames_to_emit
-        self.gloss_cooldown_ms = gloss_cooldown_ms
+        self.min_emit_confidence = min_emit_confidence
         self.ema_alpha = ema_alpha
         self.checkpoint_loaded = False
+        self.input_dim = expected_input_dim or FEATURE_DIM
 
         if model_path.exists() and label_map_path.exists():
             label_data = json.loads(label_map_path.read_text(encoding="utf-8"))
             self.vocab = [str(g).upper() for g in label_data["id_to_label"]]
             ckpt = torch.load(model_path, map_location=self.device, weights_only=True)
+            ckpt_dim = int(ckpt.get("feature_dim", FEATURE_DIM))
+            if expected_input_dim is not None and ckpt_dim != expected_input_dim:
+                raise ValueError(
+                    f"Checkpoint feature_dim={ckpt_dim} mismatches expected_input_dim={expected_input_dim}"
+                )
+            self.input_dim = ckpt_dim
             self.window_size = int(ckpt.get("seq_len", window_size))
             self.model = ClinicalGRUModel(
-                input_dim=int(ckpt.get("feature_dim", FEATURE_DIM)),
+                input_dim=self.input_dim,
                 hidden_size=int(ckpt.get("hidden_size", 128)),
                 num_layers=int(ckpt.get("num_layers", 2)),
                 dropout=float(ckpt.get("dropout", 0.25)),
@@ -141,7 +164,7 @@ class ContinuousISLRecognizer:
         else:
             self.vocab = load_gloss_vocabulary()
             self.model = ClinicalGRUModel(
-                input_dim=FEATURE_DIM,
+                input_dim=self.input_dim,
                 hidden_size=128,
                 num_layers=2,
                 dropout=0.25,
@@ -154,15 +177,15 @@ class ContinuousISLRecognizer:
 
         self.model.eval()
 
-        # Warm up once on target device so first live frame avoids cold-start spike
         with torch.no_grad():
-            dummy = torch.zeros((1, self.window_size, FEATURE_DIM), device=self.device)
+            dummy = torch.zeros((1, self.window_size, self.input_dim), device=self.device)
             _ = self.model(dummy)
 
-        self.buffer: deque[np.ndarray] = deque(maxlen=buffer_capacity)
-        self.prob_history: deque[np.ndarray] = deque(maxlen=3)
-        self.active_frames: int = 0
-        self.idle_frames: int = 0
+        self.buffer: deque[np.ndarray] = deque(maxlen=max(self.window_size, 45))
+        self.prob_history: deque[np.ndarray] = deque(maxlen=EMA_STEPS)
+        self.recent_preds: deque[str] = deque(maxlen=self.agree_n)
+        self.stride_counter: int = 0
+        self.idle_start_ts_ms: int | None = None
         self.phrase_glosses: list[str] = []
         self.phrase_confidences: list[float] = []
         self.last_emitted_gloss: str | None = None
@@ -174,8 +197,9 @@ class ContinuousISLRecognizer:
     def reset(self) -> None:
         self.buffer.clear()
         self.prob_history.clear()
-        self.active_frames = 0
-        self.idle_frames = 0
+        self.recent_preds.clear()
+        self.stride_counter = 0
+        self.idle_start_ts_ms = None
         self.phrase_glosses.clear()
         self.phrase_confidences.clear()
         self.last_emitted_gloss = None
@@ -192,7 +216,7 @@ class ContinuousISLRecognizer:
         return float(np.abs(feat[:126]).sum()) > 1e-4
 
     def _smooth_probabilities(self, probs: np.ndarray) -> np.ndarray:
-        """Exponential moving average over the last 3 inference windows."""
+        """Light 2-step EMA probability smoothing."""
         self.prob_history.append(probs)
         ema = self.prob_history[0].copy()
         for p in list(self.prob_history)[1:]:
@@ -204,10 +228,10 @@ class ContinuousISLRecognizer:
         window: Sequence[np.ndarray] | np.ndarray,
         apply_smoothing: bool = False,
     ) -> tuple[str, float, float, list[tuple[str, float]]]:
-        """Run single-window (1, 30, feature_dim) inference and return (top_gloss, conf, latency_ms, top3)."""
+        """Run single-window (1, WINDOW, input_dim) inference."""
         arr = np.asarray(window, dtype=np.float32)
-        if arr.ndim != 2 or arr.shape[1] != FEATURE_DIM:
-            raise ValueError(f"Expected (T, {FEATURE_DIM}) window, got {arr.shape}")
+        if arr.ndim != 2 or arr.shape[1] != self.input_dim:
+            raise ValueError(f"Expected (T, {self.input_dim}) window, got {arr.shape}")
 
         if arr.shape[0] < self.window_size:
             pad = np.repeat(arr[-1:, :], self.window_size - arr.shape[0], axis=0)
@@ -218,7 +242,7 @@ class ContinuousISLRecognizer:
         t_start_wall = time.time() * 1000.0
         t0 = time.perf_counter()
         with torch.no_grad():
-            tensor = torch.from_numpy(arr).unsqueeze(0).to(self.device)  # (1, 30, 152)
+            tensor = torch.from_numpy(arr).unsqueeze(0).to(self.device)
             logits = self.model(tensor)
             probs = torch.softmax(logits, dim=-1).squeeze(0).detach().cpu().numpy()
         latency_ms = (time.perf_counter() - t0) * 1000.0
@@ -234,10 +258,10 @@ class ContinuousISLRecognizer:
         return top3[0][0], top3[0][1], latency_ms, top3
 
     def push_frame(self, features: Sequence[float], frame_timestamp_ms: int) -> RecognitionOutput:
-        """Process one incoming 152-dim normalized feature frame."""
+        """Process one incoming normalized feature frame with sliding-window streaming."""
         feat = np.asarray(features, dtype=np.float32)
-        if feat.shape != (FEATURE_DIM,):
-            raise ValueError(f"Expected {FEATURE_DIM} features, got {feat.shape}")
+        if feat.shape != (self.input_dim,):
+            raise ValueError(f"Expected {self.input_dim} features, got {feat.shape}")
 
         motion = (
             self._compute_motion_energy(self.buffer[-1], feat)
@@ -247,42 +271,36 @@ class ContinuousISLRecognizer:
         self.buffer.append(feat)
 
         hands_visible = self._hands_present(feat)
-        if not hands_visible:
-            self.idle_frames += 1
-            if self.phrase_glosses and self.idle_frames >= self.pause_frames_to_emit:
+        is_active = hands_visible and motion >= self.motion_active_threshold
+
+        if not is_active:
+            # Hands returned to rest: allow repeated sign on next active segment
+            self.last_emitted_gloss = None
+            self.recent_preds.clear()
+            self.stride_counter = 0
+
+            if self.idle_start_ts_ms is None:
+                self.idle_start_ts_ms = frame_timestamp_ms
+            idle_elapsed = frame_timestamp_ms - self.idle_start_ts_ms
+
+            if self.phrase_glosses and idle_elapsed >= self.end_silence_ms:
                 return self._flush_phrase(frame_timestamp_ms, motion)
+
             return RecognitionOutput(
-                state="no_sign",
+                state="no_sign" if not self.phrase_glosses else "signing",
                 gloss="NO_SIGN",
-                confidence=1.0,
+                confidence=1.0 if not hands_visible else 0.0,
                 phrase_glosses=list(self.phrase_glosses),
                 inference_ms=0.0,
                 motion_energy=motion,
                 gesture_end_ts_ms=frame_timestamp_ms,
             )
 
-        if motion >= self.motion_active_threshold:
-            self.active_frames += 1
-            self.idle_frames = 0
+        # Active signing
+        self.idle_start_ts_ms = None
+        self.stride_counter += 1
 
-            if self.active_frames >= self.window_size:
-                gloss, conf, inf_ms, _ = self.infer_window(
-                    list(self.buffer)[-self.window_size :], apply_smoothing=True
-                )
-                self._record_gloss(gloss, conf, frame_timestamp_ms)
-                self.active_frames = 0
-                if len(self.phrase_glosses) >= 5:
-                    return self._flush_phrase(frame_timestamp_ms, motion, inf_ms)
-                return RecognitionOutput(
-                    state="no_sign" if gloss == "NO_SIGN" else "signing",
-                    gloss=gloss,
-                    confidence=conf,
-                    phrase_glosses=list(self.phrase_glosses),
-                    inference_ms=inf_ms,
-                    motion_energy=motion,
-                    gesture_end_ts_ms=frame_timestamp_ms,
-                )
-
+        if self.stride_counter < self.stride or len(self.buffer) < min(8, self.window_size):
             return RecognitionOutput(
                 state="signing",
                 gloss=self.last_emitted_gloss or "NO_SIGN",
@@ -293,24 +311,36 @@ class ContinuousISLRecognizer:
                 gesture_end_ts_ms=frame_timestamp_ms,
             )
 
-        # Low motion: transition boundary or idle/resting
-        self.idle_frames += 1
-        inf_ms = 0.0
-        if self.active_frames >= self.min_sign_frames:
-            win_len = min(len(self.buffer), self.window_size)
-            gloss, conf, inf_ms, _ = self.infer_window(
-                list(self.buffer)[-win_len:], apply_smoothing=True
-            )
-            self._record_gloss(gloss, conf, frame_timestamp_ms)
-            self.active_frames = 0
+        self.stride_counter = 0
+        win = list(self.buffer)[-self.window_size :]
+        gloss, conf, inf_ms, _ = self.infer_window(win, apply_smoothing=True)
 
-        if self.phrase_glosses and self.idle_frames >= self.pause_frames_to_emit:
+        if gloss == "NO_SIGN" or conf < self.min_emit_confidence:
+            self.recent_preds.clear()
+            return RecognitionOutput(
+                state="no_sign" if not self.phrase_glosses else "signing",
+                gloss="NO_SIGN",
+                confidence=conf,
+                phrase_glosses=list(self.phrase_glosses),
+                inference_ms=inf_ms,
+                motion_energy=motion,
+                gesture_end_ts_ms=frame_timestamp_ms,
+            )
+
+        self.recent_preds.append(gloss)
+        if (
+            len(self.recent_preds) == self.agree_n
+            and len(set(self.recent_preds)) == 1
+        ):
+            self._record_gloss(gloss, conf, frame_timestamp_ms)
+
+        if len(self.phrase_glosses) >= 5:
             return self._flush_phrase(frame_timestamp_ms, motion, inf_ms)
 
         return RecognitionOutput(
-            state="no_sign" if not self.phrase_glosses else "signing",
-            gloss="NO_SIGN",
-            confidence=0.0,
+            state="signing",
+            gloss=gloss,
+            confidence=conf,
             phrase_glosses=list(self.phrase_glosses),
             inference_ms=inf_ms,
             motion_energy=motion,
@@ -318,15 +348,12 @@ class ContinuousISLRecognizer:
         )
 
     def _record_gloss(self, gloss: str, conf: float, timestamp_ms: int) -> None:
-        # Handle NO_SIGN cleanly: stay silent and do not spam "Unclear sign"
         if gloss == "NO_SIGN":
             return
-
-        # Gloss debouncing / duplicate collapsing (1.2s cooldown per gloss)
-        last_ts = self.last_gloss_time_ms.get(gloss)
-        if last_ts is not None and (timestamp_ms - last_ts) < self.gloss_cooldown_ms:
+        if gloss == self.last_emitted_gloss:
             return
-        if gloss == self.last_emitted_gloss and self.phrase_glosses:
+        last_ts = self.last_gloss_time_ms.get(gloss)
+        if last_ts is not None and (timestamp_ms - last_ts) < self.cooldown_ms:
             return
 
         self.last_emitted_gloss = gloss
@@ -346,9 +373,10 @@ class ContinuousISLRecognizer:
         )
         self.phrase_glosses.clear()
         self.phrase_confidences.clear()
+        self.recent_preds.clear()
         self.last_emitted_gloss = None
-        self.active_frames = 0
-        self.idle_frames = 0
+        self.idle_start_ts_ms = None
+        self.stride_counter = 0
         return RecognitionOutput(
             state="phrase_ready",
             gloss=glosses[-1] if glosses else "NO_SIGN",
