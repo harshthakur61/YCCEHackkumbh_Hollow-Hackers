@@ -1,0 +1,169 @@
+"""Resumable Zenodo downloader + MD5 verifier for AI4Bharat INCLUDE (record 4010759)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+INCLUDE_DIR = ROOT_DIR / "backend" / "data" / "include"
+ZIPS_DIR = INCLUDE_DIR / "_zips"
+MARKERS_DIR = INCLUDE_DIR / "_markers"
+SPLITS_DIR = INCLUDE_DIR / "splits"
+LABEL_MAPS_DIR = INCLUDE_DIR / "label_maps"
+
+ZENODO_API_URL = "https://zenodo.org/api/records/4010759"
+GITHUB_RAW_BASE = "https://raw.githubusercontent.com/AI4Bharat/INCLUDE/main"
+
+SPLIT_FILES = [
+    "train_test_paths/include_train.txt",
+    "train_test_paths/include_val.txt",
+    "train_test_paths/include_test.txt",
+    "train_test_paths/include50_train.txt",
+    "train_test_paths/include50_val.txt",
+    "train_test_paths/include50_test.txt",
+]
+
+LABEL_MAP_FILES = [
+    "label_maps/label_map.json",
+    "label_maps/label_map_include.json",
+    "label_maps/label_map_include50.json",
+]
+
+
+def curl_download(url: str, dest: Path, resume: bool = True) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    cmd = ["curl", "-fsSL", "--retry", "5", "--retry-delay", "3"]
+    if resume:
+        cmd.extend(["-C", "-"])
+    cmd.extend(["-o", str(dest), url])
+    res = subprocess.run(cmd)
+    if res.returncode == 60:
+        # Fallback if local curl CA bundle rejects Zenodo/intermediate chain
+        cmd_k = ["curl", "-fsSLk", "--retry", "5", "--retry-delay", "3"]
+        if resume:
+            cmd_k.extend(["-C", "-"])
+        cmd_k.extend(["-o", str(dest), url])
+        subprocess.run(cmd_k, check=True)
+    elif res.returncode != 0:
+        raise subprocess.CalledProcessError(res.returncode, cmd)
+
+
+def compute_md5(path: Path) -> str:
+    h = hashlib.md5()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(8 * 1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def fetch_official_splits() -> None:
+    SPLITS_DIR.mkdir(parents=True, exist_ok=True)
+    LABEL_MAPS_DIR.mkdir(parents=True, exist_ok=True)
+    for rel in SPLIT_FILES:
+        out = SPLITS_DIR / Path(rel).name
+        if not out.exists():
+            curl_download(f"{GITHUB_RAW_BASE}/{rel}", out, resume=False)
+            print(f"[splits] Downloaded {out.name}", flush=True)
+    for rel in LABEL_MAP_FILES:
+        out = LABEL_MAPS_DIR / Path(rel).name
+        if not out.exists():
+            curl_download(f"{GITHUB_RAW_BASE}/{rel}", out, resume=False)
+            print(f"[label_maps] Downloaded {out.name}", flush=True)
+
+
+def verify_dataset_summary() -> None:
+    videos = [
+        p
+        for p in INCLUDE_DIR.rglob("*")
+        if p.is_file()
+        and p.suffix.lower() in (".mov", ".mp4")
+        and "_zips" not in p.parts
+    ]
+    cat_counts: dict[str, int] = {}
+    for v in videos:
+        rel = v.relative_to(INCLUDE_DIR)
+        cat = rel.parts[0] if len(rel.parts) > 1 else "root"
+        cat_counts[cat] = cat_counts.get(cat, 0) + 1
+
+    print("\n=== INCLUDE Dataset Verification ===", flush=True)
+    print(f"Total video files (.MOV/.mp4): {len(videos)} (expected ~4292)", flush=True)
+    for cat, cnt in sorted(cat_counts.items()):
+        print(f"  {cat}: {cnt}", flush=True)
+
+    for split_name in ("include50_train.txt", "include50_val.txt", "include50_test.txt",
+                       "include_train.txt", "include_val.txt", "include_test.txt"):
+        sp = SPLITS_DIR / split_name
+        if sp.exists():
+            lines = [ln.strip() for ln in sp.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            print(f"  {split_name}: {len(lines)} entries", flush=True)
+
+
+def main() -> None:
+    INCLUDE_DIR.mkdir(parents=True, exist_ok=True)
+    ZIPS_DIR.mkdir(parents=True, exist_ok=True)
+    MARKERS_DIR.mkdir(parents=True, exist_ok=True)
+
+    fetch_official_splits()
+
+    meta_path = ROOT_DIR / "logs" / "zenodo_4010759.json"
+    if not meta_path.exists():
+        curl_download(ZENODO_API_URL, meta_path, resume=False)
+
+    data = json.loads(meta_path.read_text(encoding="utf-8"))
+    files = data.get("files", [])
+
+    zip_entries = []
+    for f in files:
+        key = f.get("key") or f.get("filename")
+        links = f.get("links", {})
+        url = links.get("self") or links.get("download")
+        checksum = f.get("checksum", "")
+        expected_md5 = checksum.split("md5:")[-1].strip() if "md5:" in checksum else ""
+        if key and key.endswith(".zip") and url:
+            zip_entries.append((key, url, expected_md5, int(f.get("size", 0))))
+
+    zip_entries.sort(key=lambda x: x[0])
+    print(f"Found {len(zip_entries)} zip parts in Zenodo record 4010759.", flush=True)
+
+    for idx, (key, url, expected_md5, size_bytes) in enumerate(zip_entries, start=1):
+        marker = MARKERS_DIR / f"{key}.done"
+        if marker.exists():
+            print(f"[{idx}/{len(zip_entries)}] SKIP {key} (.done exists)", flush=True)
+            continue
+
+        zip_path = ZIPS_DIR / key
+        print(
+            f"[{idx}/{len(zip_entries)}] Downloading {key} ({size_bytes / (1024**3):.2f} GB)...",
+            flush=True,
+        )
+        curl_download(url, zip_path, resume=True)
+
+        if expected_md5:
+            actual_md5 = compute_md5(zip_path)
+            if actual_md5 != expected_md5:
+                print(
+                    f"[ERROR] MD5 mismatch for {key}: expected {expected_md5}, got {actual_md5}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                sys.exit(2)
+            print(f"  MD5 verified: {actual_md5}", flush=True)
+
+        print(f"  Extracting {key} -> {INCLUDE_DIR}...", flush=True)
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            zf.extractall(INCLUDE_DIR)
+
+        zip_path.unlink()
+        marker.write_text("ok\n", encoding="utf-8")
+        print(f"  Done {key} (zip removed).", flush=True)
+
+    verify_dataset_summary()
+
+
+if __name__ == "__main__":
+    main()
