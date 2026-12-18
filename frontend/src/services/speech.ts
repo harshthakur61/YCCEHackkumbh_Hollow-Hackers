@@ -164,6 +164,32 @@ export class DoctorSpeechRecognizer {
   }
 }
 
+let speechWarmedUp = false;
+
+export function prewarmSpeechSynthesis(): void {
+  if (speechWarmedUp || !('speechSynthesis' in window)) return;
+  try {
+    window.speechSynthesis.getVoices();
+    const u = new SpeechSynthesisUtterance('');
+    u.volume = 0;
+    window.speechSynthesis.speak(u);
+    speechWarmedUp = true;
+  } catch {
+    // ignore browser policy errors before interaction
+  }
+}
+
+function selectPreferredEnInVoice(): SpeechSynthesisVoice | null {
+  if (!('speechSynthesis' in window)) return null;
+  const voices = window.speechSynthesis.getVoices();
+  return (
+    voices.find((v) => v.lang.toLowerCase() === 'en-in') ??
+    voices.find((v) => v.lang.toLowerCase().startsWith('en-in')) ??
+    voices.find((v) => v.lang.toLowerCase().startsWith('en')) ??
+    null
+  );
+}
+
 export function speakClinicalText(
   text: string,
   onStart?: (ts: number) => void
@@ -172,6 +198,10 @@ export function speakClinicalText(
   window.speechSynthesis.cancel();
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = 'en-IN';
+  const voice = selectPreferredEnInVoice();
+  if (voice) {
+    utterance.voice = voice;
+  }
   utterance.rate = 0.98;
   utterance.pitch = 1.0;
   if (onStart) {

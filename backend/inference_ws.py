@@ -27,6 +27,7 @@ class InferenceRoom:
     recognizer: ContinuousISLRecognizer = field(default_factory=ContinuousISLRecognizer)
     last_frame_id: int = 0
     last_frame_timestamps: dict[str, float] = field(default_factory=dict)
+    last_broadcast_glosses: list[str] = field(default_factory=list)
 
 
 class InferenceHub:
@@ -231,6 +232,16 @@ async def inference_endpoint(
                         }
                     )
                 )
+
+                if rec.phrase_glosses != room.last_broadcast_glosses:
+                    room.last_broadcast_glosses = list(rec.phrase_glosses)
+                    await inference_hub.broadcast(
+                        room_id,
+                        {
+                            "type": "partial_glosses",
+                            "glosses": room.last_broadcast_glosses,
+                        },
+                    )
 
                 if rec.state == "phrase_ready" and rec.phrase_glosses:
                     english = reconstruct_clinical_english(rec.phrase_glosses)

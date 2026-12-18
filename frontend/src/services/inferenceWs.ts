@@ -73,6 +73,7 @@ export type InferenceMessage =
   | DoctorCaptionPayload
   | ClockSyncAckPayload
   | PredictionFeedbackPayload
+  | { type: 'partial_glosses'; glosses: string[] }
   | { type: 'recognizer_reset' }
   | { type: 'error'; message: string };
 

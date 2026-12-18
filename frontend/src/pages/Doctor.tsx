@@ -16,6 +16,7 @@ import {
 import {
   DoctorSpeechRecognizer,
   isWebSpeechSupported,
+  prewarmSpeechSynthesis,
   speakClinicalText,
 } from '../services/speech';
 
@@ -41,7 +42,10 @@ export function Doctor() {
   ttsEnabledRef.current = ttsEnabled;
 
   useEffect(() => {
+    const unlock = () => prewarmSpeechSynthesis();
+    window.addEventListener('pointerdown', unlock, { once: true });
     const onKeyDown = (e: KeyboardEvent) => {
+      prewarmSpeechSynthesis();
       const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea') return;
       if (e.key === 'l' || e.key === 'L') {
@@ -49,7 +53,10 @@ export function Doctor() {
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, []);
 
   useEffect(() => {
@@ -60,7 +67,10 @@ export function Doctor() {
       onMessage: (msg: InferenceMessage) => {
         if (msg.type === 'landmark_ack') {
           setActiveGlosses(msg.active_glosses);
+        } else if (msg.type === 'partial_glosses') {
+          setActiveGlosses(msg.glosses);
         } else if (msg.type === 'isl_prediction') {
+          setActiveGlosses([]);
           const tRecv = Date.now();
           const doctorOffset = client.getClockOffsetMs();
           const baseTimestamps = { ...msg.timestamps, t_recv: tRecv };
