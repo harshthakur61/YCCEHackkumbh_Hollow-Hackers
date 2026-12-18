@@ -17,7 +17,7 @@ SPLITS_DIR = INCLUDE_DIR / "splits"
 LABEL_MAPS_DIR = INCLUDE_DIR / "label_maps"
 
 ZENODO_API_URL = "https://zenodo.org/api/records/4010759"
-GITHUB_RAW_BASE = "https://raw.githubusercontent.com/AI4Bharat/INCLUDE/main"
+GITHUB_RAW_BASE = "https://raw.githubusercontent.com/AI4Bharat/INCLUDE/master"
 
 SPLIT_FILES = [
     "train_test_paths/include_train.txt",
