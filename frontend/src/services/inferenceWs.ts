@@ -83,6 +83,41 @@ export function getInferenceWsUrl(roomId: string, role: PeerRole): string {
   return `${base}/ws/inference/${encodeURIComponent(roomId)}?role=${encodeURIComponent(role)}`;
 }
 
+export function encodeBinaryLandmarks(
+  sequenceNumber: number,
+  features: number[],
+  timestamps: {
+    t_capture: number;
+    t_mp_done: number;
+    t_ws_send: number;
+    t_clock_offset_ms: number;
+  }
+): ArrayBuffer {
+  const dim = features.length;
+  const headerBytes = 44;
+  const buffer = new ArrayBuffer(headerBytes + dim * 4);
+  const view = new DataView(buffer);
+
+  view.setUint8(0, 0x4d); // 'M'
+  view.setUint8(1, 0x45); // 'E'
+  view.setUint8(2, 0x44); // 'D'
+  view.setUint8(3, 0x34); // '4'
+  view.setUint8(4, 1); // version
+  view.setUint8(5, dim === 152 ? 1 : 0);
+  view.setUint16(6, dim, true);
+  view.setUint32(8, sequenceNumber >>> 0, true);
+  view.setFloat64(12, timestamps.t_capture, true);
+  view.setFloat64(20, timestamps.t_mp_done, true);
+  view.setFloat64(28, timestamps.t_ws_send, true);
+  view.setFloat64(36, timestamps.t_clock_offset_ms, true);
+
+  const floatView = new Float32Array(buffer, headerBytes, dim);
+  for (let i = 0; i < dim; i++) {
+    floatView[i] = features[i];
+  }
+  return buffer;
+}
+
 export class InferenceWsClient {
   private ws: WebSocket | null = null;
   private reconnectTimer: number | null = null;
@@ -192,21 +227,29 @@ export class InferenceWsClient {
   sendLandmarks(
     sequenceNumber: number,
     features: number[],
-    timestamps?: { t_capture: number; t_mp_done: number }
+    timestamps?: { t_capture: number; t_mp_done: number },
+    useBinary = true
   ): boolean {
     const tWsSend = Date.now();
+    const tsObj = {
+      t_capture: timestamps?.t_capture ?? tWsSend,
+      t_mp_done: timestamps?.t_mp_done ?? tWsSend,
+      t_ws_send: tWsSend,
+      t_clock_offset_ms: this.clockOffsetMs,
+    };
+
+    if (useBinary && this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(encodeBinaryLandmarks(sequenceNumber, features, tsObj));
+      return true;
+    }
+
     return this.send({
       type: 'landmarks',
       session_id: this.roomId,
       frame_id: sequenceNumber,
       frame_timestamp: tWsSend,
       sequence_number: sequenceNumber,
-      timestamps: {
-        t_capture: timestamps?.t_capture ?? tWsSend,
-        t_mp_done: timestamps?.t_mp_done ?? tWsSend,
-        t_ws_send: tWsSend,
-        t_clock_offset_ms: this.clockOffsetMs,
-      },
+      timestamps: tsObj,
       features,
     });
   }

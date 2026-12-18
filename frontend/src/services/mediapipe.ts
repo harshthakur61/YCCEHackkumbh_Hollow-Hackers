@@ -6,13 +6,30 @@ import {
   PoseLandmarker,
 } from '@mediapipe/tasks-vision';
 
-export const FEATURE_DIM = 152;
+export const FEATURE_DIM_WITH_FACE = 152;
+export const FEATURE_DIM_NO_FACE = 144;
+export const FEATURE_DIM = FEATURE_DIM_WITH_FACE;
+
+export function getFeatureDim(includeFace: boolean): number {
+  return includeFace ? FEATURE_DIM_WITH_FACE : FEATURE_DIM_NO_FACE;
+}
+
+export const FACE_BLENDSHAPE_KEYS = [
+  'browInnerUp',
+  'browOuterUpLeft',
+  'browOuterUpRight',
+  'jawOpen',
+  'mouthSmileLeft',
+  'mouthSmileRight',
+] as const;
+
+export const UPPER_POSE_INDICES = [11, 12, 13, 14, 15, 16] as const;
 
 const WASM_ROOT =
   'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/wasm';
 const HAND_MODEL =
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
-const POSE_MODEL =
+const POSE_MODEL_LITE =
   'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 const FACE_MODEL =
   'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
@@ -30,74 +47,91 @@ export class MediaPipeExtractor {
   private poseLandmarker: PoseLandmarker | null = null;
   private faceLandmarker: FaceLandmarker | null = null;
   private initPromise: Promise<void> | null = null;
+  private includeFace = true;
 
-  async init(): Promise<void> {
-    if (this.initPromise) return this.initPromise;
-    this.initPromise = this._loadModels();
+  async init(options?: { includeFace?: boolean }): Promise<void> {
+    const wantFace = options?.includeFace ?? true;
+    if (this.initPromise && this.includeFace === wantFace) {
+      return this.initPromise;
+    }
+    this.includeFace = wantFace;
+    this.initPromise = this._loadModels(wantFace);
     return this.initPromise;
   }
 
-  private async _loadModels(): Promise<void> {
+  private async _loadModels(includeFace: boolean): Promise<void> {
     const vision = await FilesetResolver.forVisionTasks(WASM_ROOT);
 
-    const [hand, pose, face] = await Promise.all([
-      HandLandmarker.createFromOptions(vision, {
-        baseOptions: { modelAssetPath: HAND_MODEL, delegate: 'GPU' },
-        runningMode: 'VIDEO',
-        numHands: 2,
-        minHandDetectionConfidence: 0.45,
-        minHandPresenceConfidence: 0.45,
-        minTrackingConfidence: 0.45,
-      }),
-      PoseLandmarker.createFromOptions(vision, {
-        baseOptions: { modelAssetPath: POSE_MODEL, delegate: 'GPU' },
-        runningMode: 'VIDEO',
-        numPoses: 1,
-        minPoseDetectionConfidence: 0.45,
-        minPosePresenceConfidence: 0.45,
-        minTrackingConfidence: 0.45,
-      }),
-      FaceLandmarker.createFromOptions(vision, {
-        baseOptions: { modelAssetPath: FACE_MODEL, delegate: 'GPU' },
-        runningMode: 'VIDEO',
-        numFaces: 1,
-        outputFaceBlendshapes: true,
-        minFaceDetectionConfidence: 0.45,
-        minFacePresenceConfidence: 0.45,
-        minTrackingConfidence: 0.45,
-      }),
-    ]);
+    const handPromise = HandLandmarker.createFromOptions(vision, {
+      baseOptions: { modelAssetPath: HAND_MODEL, delegate: 'GPU' },
+      runningMode: 'VIDEO',
+      numHands: 2,
+      minHandDetectionConfidence: 0.45,
+      minHandPresenceConfidence: 0.45,
+      minTrackingConfidence: 0.45,
+    });
 
+    const posePromise = PoseLandmarker.createFromOptions(vision, {
+      baseOptions: { modelAssetPath: POSE_MODEL_LITE, delegate: 'GPU' },
+      runningMode: 'VIDEO',
+      numPoses: 1,
+      minPoseDetectionConfidence: 0.45,
+      minPosePresenceConfidence: 0.45,
+      minTrackingConfidence: 0.45,
+    });
+
+    const facePromise = includeFace
+      ? FaceLandmarker.createFromOptions(vision, {
+          baseOptions: { modelAssetPath: FACE_MODEL, delegate: 'GPU' },
+          runningMode: 'VIDEO',
+          numFaces: 1,
+          outputFaceBlendshapes: true,
+          minFaceDetectionConfidence: 0.45,
+          minFacePresenceConfidence: 0.45,
+          minTrackingConfidence: 0.45,
+        })
+      : Promise.resolve(null);
+
+    const [hand, pose, face] = await Promise.all([handPromise, posePromise, facePromise]);
     this.handLandmarker = hand;
     this.poseLandmarker = pose;
     this.faceLandmarker = face;
   }
 
-  extract(video: HTMLVideoElement, timestampMs: number): HolisticFrameResult | null {
-    if (
-      !this.handLandmarker ||
-      !this.poseLandmarker ||
-      !this.faceLandmarker ||
-      video.readyState < 2
-    ) {
+  extract(
+    source: HTMLVideoElement | ImageBitmap,
+    timestampMs: number
+  ): HolisticFrameResult | null {
+    if (!this.handLandmarker || !this.poseLandmarker) {
+      return null;
+    }
+    if ('readyState' in source && source.readyState < 2) {
       return null;
     }
 
-    const handRes = this.handLandmarker.detectForVideo(video, timestampMs);
-    const poseRes = this.poseLandmarker.detectForVideo(video, timestampMs);
-    const faceRes = this.faceLandmarker.detectForVideo(video, timestampMs);
+    const handRes = this.handLandmarker.detectForVideo(source, timestampMs);
+    const poseRes = this.poseLandmarker.detectForVideo(source, timestampMs);
+    const faceRes = this.faceLandmarker
+      ? this.faceLandmarker.detectForVideo(source, timestampMs)
+      : null;
 
     const hands = handRes.landmarks ?? [];
     const pose = poseRes.landmarks?.[0] ?? [];
-    const faceLandmarks = faceRes.faceLandmarks?.[0] ?? [];
+    const faceLandmarks = faceRes?.faceLandmarks?.[0] ?? [];
 
     const blendMap = new Map<string, number>();
-    const categories = faceRes.faceBlendshapes?.[0]?.categories ?? [];
+    const categories = faceRes?.faceBlendshapes?.[0]?.categories ?? [];
     for (const cat of categories) {
       blendMap.set(cat.categoryName, cat.score);
     }
 
-    const features = buildNormalizedFeatureVector(hands, pose, faceLandmarks, blendMap);
+    const features = buildNormalizedFeatureVector(
+      hands,
+      pose,
+      faceLandmarks,
+      blendMap,
+      this.includeFace
+    );
     return { hands, pose, faceLandmarks, faceBlendshapes: blendMap, features };
   }
 
@@ -113,18 +147,19 @@ export class MediaPipeExtractor {
 }
 
 /**
- * Normalize hands (21x2x3 = 126), upper-body pose (6x3 = 18), and
+ * Normalize hands (21x2x3 = 126), upper-body pose (6x3 = 18), and optionally
  * facial non-manual markers (8) relative to shoulder center and torso scale.
  */
 export function buildNormalizedFeatureVector(
   hands: NormalizedLandmark[][],
   pose: NormalizedLandmark[],
   faceLandmarks: NormalizedLandmark[],
-  blendshapes: Map<string, number>
+  blendshapes: Map<string, number>,
+  includeFace = true
 ): number[] {
-  const features = new Array<number>(FEATURE_DIM).fill(0);
+  const dim = getFeatureDim(includeFace);
+  const features = new Array<number>(dim).fill(0);
 
-  // Pose indices: 11=left_shoulder, 12=right_shoulder, 13=left_elbow, 14=right_elbow, 15=left_wrist, 16=right_wrist
   const leftShoulder = pose[11];
   const rightShoulder = pose[12];
 
@@ -158,8 +193,7 @@ export function buildNormalizedFeatureVector(
   }
 
   // 2. Upper-body pose: 6 * 3 = 18
-  const upperIndices = [11, 12, 13, 14, 15, 16];
-  for (const idx of upperIndices) {
+  for (const idx of UPPER_POSE_INDICES) {
     const lm = pose[idx];
     if (lm) {
       features[offset++] = (lm.x - cx) / scale;
@@ -170,23 +204,21 @@ export function buildNormalizedFeatureVector(
     }
   }
 
-  // 3. Facial non-manual markers (8 floats)
-  features[offset++] = blendshapes.get('browInnerUp') ?? 0;
-  features[offset++] = blendshapes.get('browOuterUpLeft') ?? 0;
-  features[offset++] = blendshapes.get('browOuterUpRight') ?? 0;
-  features[offset++] = blendshapes.get('jawOpen') ?? 0;
-  features[offset++] = blendshapes.get('mouthSmileLeft') ?? 0;
-  features[offset++] = blendshapes.get('mouthSmileRight') ?? 0;
+  if (includeFace) {
+    // 3. Facial non-manual markers (8 floats)
+    for (const key of FACE_BLENDSHAPE_KEYS) {
+      features[offset++] = blendshapes.get(key) ?? 0;
+    }
 
-  // Head tilt/nod proxy from nose tip (1) vs mid-eye (33, 263)
-  const nose = faceLandmarks[1];
-  const leftEye = faceLandmarks[33];
-  const rightEye = faceLandmarks[263];
-  if (nose && leftEye && rightEye) {
-    const eyeMidX = (leftEye.x + rightEye.x) * 0.5;
-    const eyeMidY = (leftEye.y + rightEye.y) * 0.5;
-    features[offset++] = (nose.y - eyeMidY) / scale;
-    features[offset++] = (nose.x - eyeMidX) / scale;
+    const nose = faceLandmarks[1];
+    const leftEye = faceLandmarks[33];
+    const rightEye = faceLandmarks[263];
+    if (nose && leftEye && rightEye) {
+      const eyeMidX = (leftEye.x + rightEye.x) * 0.5;
+      const eyeMidY = (leftEye.y + rightEye.y) * 0.5;
+      features[offset++] = (nose.y - eyeMidY) / scale;
+      features[offset++] = (nose.x - eyeMidX) / scale;
+    }
   }
 
   return features.map((v) => (Number.isFinite(v) ? v : 0));
@@ -209,15 +241,20 @@ const UPPER_POSE_CONNECTIONS: Array<[number, number]> = [
   [14, 16],
 ];
 
+export interface Point3D {
+  x: number;
+  y: number;
+  z: number;
+}
+
 export function drawLandmarksOverlay(
   ctx: CanvasRenderingContext2D,
-  result: HolisticFrameResult,
+  result: { hands: Point3D[][]; pose: Point3D[] },
   width: number,
   height: number
 ): void {
   ctx.clearRect(0, 0, width, height);
 
-  // Upper body pose
   ctx.strokeStyle = 'rgba(52, 211, 153, 0.8)';
   ctx.lineWidth = 2;
   for (const [a, b] of UPPER_POSE_CONNECTIONS) {
@@ -231,7 +268,6 @@ export function drawLandmarksOverlay(
     }
   }
 
-  // Hands
   result.hands.forEach((hand, idx) => {
     ctx.strokeStyle = idx === 0 ? '#38bdf8' : '#f472b6';
     ctx.fillStyle = idx === 0 ? '#7dd3fc' : '#f9a8d4';
