@@ -163,7 +163,12 @@ export function PatientCamera({
           const ctx = canvas.getContext('2d');
           if (ctx) {
             if (showOverlayRef.current) {
-              drawLandmarksOverlay(ctx, { hands: msg.hands, pose: msg.pose }, canvas.width, canvas.height);
+              drawLandmarksOverlay(
+                ctx,
+                { hands: msg.hands, pose: msg.pose, faceLandmarks: msg.faceLandmarks },
+                canvas.width,
+                canvas.height
+              );
             } else {
               ctx.clearRect(0, 0, canvas.width, canvas.height);
             }

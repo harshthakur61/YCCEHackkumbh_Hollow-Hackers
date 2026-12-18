@@ -14,6 +14,7 @@ export type WorkerOutMessage =
       nmmFeatures: number[];
       hands: Array<Array<{ x: number; y: number; z: number }>>;
       pose: Array<{ x: number; y: number; z: number }>;
+      faceLandmarks: Array<{ x: number; y: number; z: number }>;
       tCapture: number;
       tMpDone: number;
     }
@@ -62,6 +63,7 @@ self.onmessage = async (event: MessageEvent<WorkerInMessage>) => {
         nmmFeatures: res.nmmFeatures,
         hands: res.hands.map((h) => h.map((lm) => ({ x: lm.x, y: lm.y, z: lm.z }))),
         pose: res.pose.map((lm) => ({ x: lm.x, y: lm.y, z: lm.z })),
+        faceLandmarks: res.faceLandmarks.map((lm) => ({ x: lm.x, y: lm.y, z: lm.z })),
         tCapture: msg.tCapture,
         tMpDone,
       } satisfies WorkerOutMessage);
