@@ -1,0 +1,1323 @@
+{
+  "feature_dim": 152,
+  "signer_independent": false,
+  "signer_note": "INCLUDE filenames (MVI_XXXX.MOV) do not expose signer IDs; using official AI4Bharat train/val/test splits.",
+  "totals": {
+    "train": 3121,
+    "val": 347,
+    "test": 816
+  },
+  "num_classes": 262,
+  "per_class": {
+    "loud": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "mean": {
+      "train": 6,
+      "val": 0,
+      "test": 2
+    },
+    "rich": {
+      "train": 6,
+      "val": 0,
+      "test": 2
+    },
+    "poor": {
+      "train": 6,
+      "val": 1,
+      "test": 1
+    },
+    "thick": {
+      "train": 6,
+      "val": 0,
+      "test": 2
+    },
+    "thin": {
+      "train": 3,
+      "val": 0,
+      "test": 1
+    },
+    "expensive": {
+      "train": 6,
+      "val": 0,
+      "test": 2
+    },
+    "cheap": {
+      "train": 6,
+      "val": 0,
+      "test": 2
+    },
+    "flat": {
+      "train": 6,
+      "val": 1,
+      "test": 1
+    },
+    "curved": {
+      "train": 6,
+      "val": 1,
+      "test": 1
+    },
+    "male": {
+      "train": 6,
+      "val": 0,
+      "test": 2
+    },
+    "quiet": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "female": {
+      "train": 6,
+      "val": 0,
+      "test": 2
+    },
+    "tight": {
+      "train": 6,
+      "val": 1,
+      "test": 1
+    },
+    "loose": {
+      "train": 6,
+      "val": 1,
+      "test": 1
+    },
+    "high": {
+      "train": 6,
+      "val": 0,
+      "test": 2
+    },
+    "low": {
+      "train": 6,
+      "val": 1,
+      "test": 1
+    },
+    "soft": {
+      "train": 6,
+      "val": 1,
+      "test": 1
+    },
+    "hard": {
+      "train": 6,
+      "val": 0,
+      "test": 2
+    },
+    "deep": {
+      "train": 6,
+      "val": 0,
+      "test": 2
+    },
+    "shallow": {
+      "train": 6,
+      "val": 1,
+      "test": 1
+    },
+    "clean": {
+      "train": 6,
+      "val": 1,
+      "test": 1
+    },
+    "happy": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "dirty": {
+      "train": 6,
+      "val": 1,
+      "test": 1
+    },
+    "strong": {
+      "train": 6,
+      "val": 0,
+      "test": 2
+    },
+    "weak": {
+      "train": 6,
+      "val": 0,
+      "test": 2
+    },
+    "dead": {
+      "train": 6,
+      "val": 1,
+      "test": 1
+    },
+    "alive": {
+      "train": 6,
+      "val": 1,
+      "test": 1
+    },
+    "heavy": {
+      "train": 6,
+      "val": 1,
+      "test": 1
+    },
+    "light": {
+      "train": 6,
+      "val": 0,
+      "test": 2
+    },
+    "famous": {
+      "train": 6,
+      "val": 1,
+      "test": 1
+    },
+    "sad": {
+      "train": 6,
+      "val": 1,
+      "test": 1
+    },
+    "beautiful": {
+      "train": 7,
+      "val": 1,
+      "test": 1
+    },
+    "ugly": {
+      "train": 6,
+      "val": 0,
+      "test": 2
+    },
+    "deaf": {
+      "train": 6,
+      "val": 1,
+      "test": 1
+    },
+    "long": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "short": {
+      "train": 16,
+      "val": 2,
+      "test": 4
+    },
+    "blind": {
+      "train": 6,
+      "val": 1,
+      "test": 1
+    },
+    "tall": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "wide": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "narrow": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "biglarge": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "smalllittle": {
+      "train": 16,
+      "val": 2,
+      "test": 4
+    },
+    "slow": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "fast": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "hot": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "cold": {
+      "train": 15,
+      "val": 1,
+      "test": 4
+    },
+    "warm": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "nice": {
+      "train": 3,
+      "val": 0,
+      "test": 1
+    },
+    "cool": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "new": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "old": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "young": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "good": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "bad": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "wet": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "dry": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "sick": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "healthy": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "dog": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "cat": {
+      "train": 15,
+      "val": 1,
+      "test": 4
+    },
+    "fish": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "bird": {
+      "train": 19,
+      "val": 2,
+      "test": 4
+    },
+    "cow": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "mouse": {
+      "train": 15,
+      "val": 1,
+      "test": 4
+    },
+    "horse": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "animal": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "hat": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "dress": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "suit": {
+      "train": 14,
+      "val": 1,
+      "test": 4
+    },
+    "skirt": {
+      "train": 14,
+      "val": 1,
+      "test": 4
+    },
+    "shirt": {
+      "train": 15,
+      "val": 1,
+      "test": 4
+    },
+    "tshirt": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "pant": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "shoes": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "pocket": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "clothing": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "red": {
+      "train": 15,
+      "val": 1,
+      "test": 4
+    },
+    "green": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "blue": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "yellow": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "brown": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "pink": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "orange": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "black": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "white": {
+      "train": 15,
+      "val": 1,
+      "test": 4
+    },
+    "grey": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "colour": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "sunday": {
+      "train": 12,
+      "val": 1,
+      "test": 1
+    },
+    "monday": {
+      "train": 12,
+      "val": 1,
+      "test": 1
+    },
+    "tuesday": {
+      "train": 12,
+      "val": 1,
+      "test": 1
+    },
+    "wednesday": {
+      "train": 12,
+      "val": 1,
+      "test": 1
+    },
+    "thursday": {
+      "train": 12,
+      "val": 1,
+      "test": 1
+    },
+    "friday": {
+      "train": 12,
+      "val": 1,
+      "test": 1
+    },
+    "saturday": {
+      "train": 12,
+      "val": 1,
+      "test": 1
+    },
+    "today": {
+      "train": 12,
+      "val": 1,
+      "test": 1
+    },
+    "tomorrow": {
+      "train": 12,
+      "val": 1,
+      "test": 1
+    },
+    "yesterday": {
+      "train": 12,
+      "val": 1,
+      "test": 1
+    },
+    "week": {
+      "train": 12,
+      "val": 1,
+      "test": 1
+    },
+    "month": {
+      "train": 12,
+      "val": 1,
+      "test": 1
+    },
+    "year": {
+      "train": 13,
+      "val": 1,
+      "test": 1
+    },
+    "hour": {
+      "train": 12,
+      "val": 1,
+      "test": 1
+    },
+    "minute": {
+      "train": 12,
+      "val": 1,
+      "test": 1
+    },
+    "second": {
+      "train": 12,
+      "val": 1,
+      "test": 2
+    },
+    "morning": {
+      "train": 12,
+      "val": 1,
+      "test": 1
+    },
+    "afternoon": {
+      "train": 12,
+      "val": 1,
+      "test": 1
+    },
+    "evening": {
+      "train": 12,
+      "val": 1,
+      "test": 1
+    },
+    "night": {
+      "train": 13,
+      "val": 1,
+      "test": 1
+    },
+    "time": {
+      "train": 13,
+      "val": 1,
+      "test": 1
+    },
+    "clock": {
+      "train": 9,
+      "val": 1,
+      "test": 3
+    },
+    "lamp": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "fan": {
+      "train": 11,
+      "val": 1,
+      "test": 3
+    },
+    "cellphone": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "computer": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "laptop": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "screen": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "camera": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "television": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "radio": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "hello": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "howareyou": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "alright": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "goodmorning": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "goodafternoon": {
+      "train": 14,
+      "val": 2,
+      "test": 6
+    },
+    "goodevening": {
+      "train": 13,
+      "val": 1,
+      "test": 7
+    },
+    "goodnight": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "thankyou": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "pleased": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "table": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "chair": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "bed": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "dream": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "window": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "door": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "bedroom": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "kitchen": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "bathroom": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "pencil": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "pen": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "photograph": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "soap": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "book": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "page": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "key": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "paint": {
+      "train": 11,
+      "val": 1,
+      "test": 3
+    },
+    "letter": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "paper": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "lock": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "telephone": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "bag": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "box": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "gift": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "card": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "ring": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "tool": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "teacher": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "student": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "lawyer": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "doctor": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "patient": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "waiter": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "secretary": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "priest": {
+      "train": 11,
+      "val": 1,
+      "test": 3
+    },
+    "police": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "soldier": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "artist": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "author": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "manager": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "reporter": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "actor": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "job": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "plane": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "car": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "truck": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "bicycle": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "bus": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "boat": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "trainticket": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "transportation": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "train": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "son": {
+      "train": 15,
+      "val": 1,
+      "test": 4
+    },
+    "daughter": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "mother": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "father": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "parent": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "baby": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "man": {
+      "train": 15,
+      "val": 1,
+      "test": 4
+    },
+    "woman": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "brother": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "sister": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "family": {
+      "train": 13,
+      "val": 1,
+      "test": 3
+    },
+    "grandfather": {
+      "train": 13,
+      "val": 1,
+      "test": 3
+    },
+    "grandmother": {
+      "train": 13,
+      "val": 1,
+      "test": 3
+    },
+    "husband": {
+      "train": 15,
+      "val": 1,
+      "test": 4
+    },
+    "wife": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "king": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "queen": {
+      "train": 15,
+      "val": 1,
+      "test": 4
+    },
+    "president": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "neighbour": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "boy": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "girl": {
+      "train": 15,
+      "val": 1,
+      "test": 4
+    },
+    "child": {
+      "train": 15,
+      "val": 1,
+      "test": 4
+    },
+    "adult": {
+      "train": 15,
+      "val": 1,
+      "test": 4
+    },
+    "friend": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "player": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "crowd": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "city": {
+      "train": 15,
+      "val": 1,
+      "test": 4
+    },
+    "house": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "streetorroad": {
+      "train": 15,
+      "val": 1,
+      "test": 4
+    },
+    "trainstation": {
+      "train": 16,
+      "val": 2,
+      "test": 4
+    },
+    "restaurant": {
+      "train": 15,
+      "val": 1,
+      "test": 4
+    },
+    "court": {
+      "train": 17,
+      "val": 2,
+      "test": 4
+    },
+    "school": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "office": {
+      "train": 15,
+      "val": 1,
+      "test": 4
+    },
+    "university": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "park": {
+      "train": 16,
+      "val": 2,
+      "test": 4
+    },
+    "storeorshop": {
+      "train": 17,
+      "val": 2,
+      "test": 3
+    },
+    "library": {
+      "train": 14,
+      "val": 2,
+      "test": 4
+    },
+    "hospital": {
+      "train": 15,
+      "val": 1,
+      "test": 4
+    },
+    "temple": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "market": {
+      "train": 16,
+      "val": 2,
+      "test": 3
+    },
+    "india": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "ground": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "bank": {
+      "train": 16,
+      "val": 2,
+      "test": 4
+    },
+    "location": {
+      "train": 16,
+      "val": 2,
+      "test": 4
+    },
+    "i": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "you": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "he": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "she": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "it": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "we": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "youplural": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "they": {
+      "train": 15,
+      "val": 2,
+      "test": 4
+    },
+    "summer": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "spring": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "winter": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "fall": {
+      "train": 11,
+      "val": 1,
+      "test": 3
+    },
+    "season": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "monsoon": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "religion": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "energy": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "war": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "peace": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "attack": {
+      "train": 11,
+      "val": 1,
+      "test": 3
+    },
+    "election": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "newspaper": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "gun": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "sport": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "exercise": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "ball": {
+      "train": 11,
+      "val": 1,
+      "test": 3
+    },
+    "death": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "price": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "sign": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "science": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "god": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "medicine": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "money": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "bill": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "marriage": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "team": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "raceethnicity": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    },
+    "technology": {
+      "train": 10,
+      "val": 1,
+      "test": 3
+    }
+  }
+}
