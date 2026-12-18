@@ -93,6 +93,9 @@ class RecognitionOutput:
     inference_ms: float
     motion_energy: float
     gesture_end_ts_ms: int
+    t_model_start: float | None = None
+    t_model_end: float | None = None
+    t_gloss_emit: float | None = None
 
 
 class ContinuousISLRecognizer:
@@ -164,6 +167,9 @@ class ContinuousISLRecognizer:
         self.phrase_confidences: list[float] = []
         self.last_emitted_gloss: str | None = None
         self.last_gloss_time_ms: dict[str, int] = {}
+        self.last_t_model_start: float | None = None
+        self.last_t_model_end: float | None = None
+        self.last_t_gloss_emit: float | None = None
 
     def reset(self) -> None:
         self.buffer.clear()
@@ -174,6 +180,9 @@ class ContinuousISLRecognizer:
         self.phrase_confidences.clear()
         self.last_emitted_gloss = None
         self.last_gloss_time_ms.clear()
+        self.last_t_model_start = None
+        self.last_t_model_end = None
+        self.last_t_gloss_emit = None
 
     def _compute_motion_energy(self, prev_feat: np.ndarray, curr_feat: np.ndarray) -> float:
         delta = curr_feat[:144] - prev_feat[:144]
@@ -206,12 +215,16 @@ class ContinuousISLRecognizer:
         elif arr.shape[0] > self.window_size:
             arr = arr[-self.window_size :]
 
+        t_start_wall = time.time() * 1000.0
         t0 = time.perf_counter()
         with torch.no_grad():
             tensor = torch.from_numpy(arr).unsqueeze(0).to(self.device)  # (1, 30, 152)
             logits = self.model(tensor)
             probs = torch.softmax(logits, dim=-1).squeeze(0).detach().cpu().numpy()
         latency_ms = (time.perf_counter() - t0) * 1000.0
+        t_end_wall = time.time() * 1000.0
+        self.last_t_model_start = t_start_wall
+        self.last_t_model_end = t_end_wall
 
         if apply_smoothing:
             probs = self._smooth_probabilities(probs)
@@ -318,6 +331,7 @@ class ContinuousISLRecognizer:
 
         self.last_emitted_gloss = gloss
         self.last_gloss_time_ms[gloss] = timestamp_ms
+        self.last_t_gloss_emit = time.time() * 1000.0
         self.phrase_glosses.append(gloss)
         self.phrase_confidences.append(conf)
 
@@ -343,4 +357,7 @@ class ContinuousISLRecognizer:
             inference_ms=inf_ms,
             motion_energy=motion,
             gesture_end_ts_ms=frame_timestamp_ms,
+            t_model_start=self.last_t_model_start,
+            t_model_end=self.last_t_model_end,
+            t_gloss_emit=self.last_t_gloss_emit,
         )

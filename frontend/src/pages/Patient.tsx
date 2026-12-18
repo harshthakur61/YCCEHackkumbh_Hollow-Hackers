@@ -46,14 +46,22 @@ export function Patient() {
             setDoctorNotice('Doctor confirmed your message.');
           }
         } else if (msg.type === 'doctor_caption') {
-          const latency = Math.max(0, Date.now() - msg.speech_end_ts);
-          setD2pLatencyMs(latency);
+          const patientOffset = client.getClockOffsetMs();
+          const doctorOffset = msg.t_doctor_offset_ms ?? patientOffset;
           if (msg.is_final) {
             setFinalCaption(msg.text);
             setInterimCaption('');
           } else {
             setInterimCaption(msg.text);
           }
+          requestAnimationFrame(() => {
+            const tCaptionShown = Date.now();
+            const latency = Math.max(
+              0,
+              Math.round(tCaptionShown + patientOffset - (msg.speech_end_ts + doctorOffset))
+            );
+            setD2pLatencyMs(latency);
+          });
         }
       },
     });

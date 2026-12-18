@@ -23,6 +23,8 @@ class InferenceRoom:
     room_id: str
     peers: dict[str, WebSocket] = field(default_factory=dict)
     recognizer: ContinuousISLRecognizer = field(default_factory=ContinuousISLRecognizer)
+    last_frame_id: int = 0
+    last_frame_timestamps: dict[str, float] = field(default_factory=dict)
 
 
 class InferenceHub:
@@ -99,10 +101,30 @@ async def inference_endpoint(
                 await websocket.send_text(json.dumps({"type": "pong", "ts": data.get("ts")}))
                 continue
 
+            if msg_type == "clock_sync":
+                t_server_recv = time.time() * 1000.0
+                await websocket.send_text(
+                    json.dumps(
+                        {
+                            "type": "clock_sync_ack",
+                            "seq": data.get("seq", 0),
+                            "t_client_send": data.get("t_client_send", 0),
+                            "t_server_recv": t_server_recv,
+                            "t_server_send": time.time() * 1000.0,
+                        }
+                    )
+                )
+                continue
+
             if msg_type == "landmarks":
+                t_ws_recv = time.time() * 1000.0
                 raw_features = data.get("features")
-                frame_ts = int(data.get("frame_timestamp", int(time.time() * 1000)))
+                frame_ts = int(data.get("frame_timestamp", int(t_ws_recv)))
                 seq_num = int(data.get("sequence_number", 0))
+                frame_id = int(data.get("frame_id", seq_num))
+                client_ts = data.get("timestamps")
+                if not isinstance(client_ts, dict):
+                    client_ts = {"t_ws_send": frame_ts}
 
                 if not isinstance(raw_features, list):
                     continue
@@ -111,6 +133,12 @@ async def inference_endpoint(
                     float(x) if isinstance(x, (int, float)) else 0.0
                     for x in raw_features
                 ]
+
+                room.last_frame_id = frame_id
+                room.last_frame_timestamps = {
+                    **{k: float(v) for k, v in client_ts.items() if isinstance(v, (int, float))},
+                    "t_ws_recv": t_ws_recv,
+                }
 
                 # Run PyTorch inference off the asyncio event loop
                 try:
@@ -126,6 +154,7 @@ async def inference_endpoint(
                     json.dumps(
                         {
                             "type": "landmark_ack",
+                            "frame_id": frame_id,
                             "sequence_number": seq_num,
                             "frame_timestamp": frame_ts,
                             "server_timestamp": now_ms,
@@ -140,19 +169,38 @@ async def inference_endpoint(
                 if rec.state == "phrase_ready" and rec.phrase_glosses:
                     english = reconstruct_clinical_english(rec.phrase_glosses)
                     gated = gate_prediction(rec.confidence, english)
-                    latency_ms = max(0, int(time.time() * 1000) - rec.gesture_end_ts_ms)
+                    t_clinical_done = time.time() * 1000.0
+                    latency_ms = max(0, int(t_clinical_done - rec.gesture_end_ts_ms))
+                    timestamps = {
+                        **room.last_frame_timestamps,
+                        "t_model_start": rec.t_model_start,
+                        "t_model_end": rec.t_model_end,
+                        "t_gloss_emit": rec.t_gloss_emit,
+                        "t_clinical_done": t_clinical_done,
+                    }
                     prediction_payload = {
                         "type": "isl_prediction",
+                        "frame_id": room.last_frame_id,
+                        "timestamps": timestamps,
                         "glosses": rec.phrase_glosses,
                         "sentence": gated.sentence,
                         "confidence": round(rec.confidence, 3),
                         "status": gated.status,
                         "latency_ms": latency_ms,
-                        "timestamp": int(time.time() * 1000),
+                        "timestamp": int(t_clinical_done),
                     }
                     await inference_hub.broadcast(room_id, prediction_payload)
 
-            elif msg_type in ("doctor_caption", "prediction_feedback"):
+            elif msg_type == "doctor_caption":
+                t_ws_recv = time.time() * 1000.0
+                enriched = {
+                    **data,
+                    "t_server_recv": t_ws_recv,
+                    "t_server_send": time.time() * 1000.0,
+                }
+                await inference_hub.broadcast(room_id, enriched)
+
+            elif msg_type == "prediction_feedback":
                 await inference_hub.broadcast(room_id, data)
 
             elif msg_type == "reset_recognizer":

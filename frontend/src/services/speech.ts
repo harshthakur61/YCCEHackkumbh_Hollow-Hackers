@@ -164,12 +164,18 @@ export class DoctorSpeechRecognizer {
   }
 }
 
-export function speakClinicalText(text: string): void {
+export function speakClinicalText(
+  text: string,
+  onStart?: (ts: number) => void
+): void {
   if (!('speechSynthesis' in window) || !text.trim()) return;
   window.speechSynthesis.cancel();
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = 'en-IN';
   utterance.rate = 0.98;
   utterance.pitch = 1.0;
+  if (onStart) {
+    utterance.onstart = () => onStart(Date.now());
+  }
   window.speechSynthesis.speak(utterance);
 }

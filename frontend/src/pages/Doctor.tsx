@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { DoctorPanel } from '../components/DoctorPanel';
+import {
+  computeLatencySample,
+  LatencyOverlay,
+  LatencySample,
+} from '../components/LatencyOverlay';
 import { VideoCall } from '../components/VideoCall';
 import {
   InferenceMessage,
@@ -30,8 +35,22 @@ export function Doctor() {
   const [sttError, setSttError] = useState<string | null>(null);
   const [doctorTranscript, setDoctorTranscript] = useState('');
   const [p2dLatencyMs, setP2dLatencyMs] = useState<number | null>(null);
+  const [latencySamples, setLatencySamples] = useState<LatencySample[]>([]);
+  const [showLatencyOverlay, setShowLatencyOverlay] = useState(false);
 
   ttsEnabledRef.current = ttsEnabled;
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea') return;
+      if (e.key === 'l' || e.key === 'L') {
+        setShowLatencyOverlay((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   useEffect(() => {
     const client = new InferenceWsClient({
@@ -42,13 +61,36 @@ export function Doctor() {
         if (msg.type === 'landmark_ack') {
           setActiveGlosses(msg.active_glosses);
         } else if (msg.type === 'isl_prediction') {
+          const tRecv = Date.now();
+          const doctorOffset = client.getClockOffsetMs();
+          const baseTimestamps = { ...msg.timestamps, t_recv: tRecv };
+          const frameId = msg.frame_id ?? 0;
+
           setHistory((prev) => [msg, ...prev.slice(0, 19)]);
-          setP2dLatencyMs(msg.latency_ms);
+          const initialSample = computeLatencySample(frameId, baseTimestamps, doctorOffset);
+          if (initialSample) {
+            setP2dLatencyMs(Math.round(initialSample.totalP2dCorr));
+            setLatencySamples((prev) => [...prev.slice(-49), initialSample]);
+          } else {
+            setP2dLatencyMs(msg.latency_ms);
+          }
+
           if (
             (msg.status === 'confirmed_auto' || msg.status === 'needs_confirmation') &&
             ttsEnabledRef.current
           ) {
-            speakClinicalText(msg.sentence);
+            speakClinicalText(msg.sentence, (tTtsStart) => {
+              const ttsSample = computeLatencySample(
+                frameId,
+                baseTimestamps,
+                doctorOffset,
+                tTtsStart
+              );
+              if (ttsSample) {
+                setP2dLatencyMs(Math.round(ttsSample.totalP2dCorr));
+                setLatencySamples((prev) => [...prev.slice(-49), ttsSample]);
+              }
+            });
           }
         }
       },
@@ -101,6 +143,7 @@ export function Doctor() {
       <span>Inference WS: <strong style={{ color: '#e2e8f0' }}>{inferenceStatus}</strong></span>
       <span>P2D Latency: <strong style={{ color: '#34d399' }}>{p2dLatencyMs !== null ? `${p2dLatencyMs} ms` : '—'}</strong></span>
       <span>STT Engine: <strong style={{ color: '#38bdf8' }}>{sttListening ? 'Listening (en-IN)' : 'Idle'}</strong></span>
+      <span style={{ color: '#64748b' }}>Press [L] for per-stage latency overlay</span>
     </div>
   );
 
@@ -135,6 +178,12 @@ export function Doctor() {
       />
 
       <VideoCall roomId={roomId} role="doctor" latencyBar={latencyBar} />
+      <LatencyOverlay
+        visible={showLatencyOverlay}
+        samples={latencySamples}
+        doctorClockOffsetMs={clientRef.current?.getClockOffsetMs() ?? 0}
+        onClose={() => setShowLatencyOverlay(false)}
+      />
     </main>
   );
 }

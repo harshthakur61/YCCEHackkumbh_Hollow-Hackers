@@ -4,8 +4,24 @@ export type InferenceWsStatus = 'disconnected' | 'connecting' | 'connected' | 'e
 
 export type PredictionStatus = 'confirmed_auto' | 'needs_confirmation' | 'unknown';
 
+export interface FrameTimestamps {
+  t_capture?: number;
+  t_mp_done?: number;
+  t_ws_send?: number;
+  t_clock_offset_ms?: number;
+  t_ws_recv?: number;
+  t_model_start?: number;
+  t_model_end?: number;
+  t_gloss_emit?: number;
+  t_clinical_done?: number;
+  t_recv?: number;
+  t_tts_start?: number;
+}
+
 export interface IslPredictionPayload {
   type: 'isl_prediction';
+  frame_id?: number;
+  timestamps?: FrameTimestamps;
   glosses: string[];
   sentence: string;
   confidence: number;
@@ -30,7 +46,18 @@ export interface DoctorCaptionPayload {
   text: string;
   is_final: boolean;
   speech_end_ts: number;
+  t_doctor_offset_ms?: number;
+  t_server_recv?: number;
+  t_server_send?: number;
   timestamp: number;
+}
+
+export interface ClockSyncAckPayload {
+  type: 'clock_sync_ack';
+  seq: number;
+  t_client_send: number;
+  t_server_recv: number;
+  t_server_send: number;
 }
 
 export interface PredictionFeedbackPayload {
@@ -44,6 +71,7 @@ export type InferenceMessage =
   | IslPredictionPayload
   | LandmarkAckPayload
   | DoctorCaptionPayload
+  | ClockSyncAckPayload
   | PredictionFeedbackPayload
   | { type: 'recognizer_reset' }
   | { type: 'error'; message: string };
@@ -59,7 +87,10 @@ export class InferenceWsClient {
   private ws: WebSocket | null = null;
   private reconnectTimer: number | null = null;
   private heartbeatTimer: number | null = null;
+  private syncTimer: number | null = null;
   private closedByUser = false;
+  private clockSamples: number[] = [];
+  private clockOffsetMs = 0;
 
   private readonly roomId: string;
   private readonly role: PeerRole;
@@ -92,6 +123,7 @@ export class InferenceWsClient {
     ws.onopen = () => {
       if (this.closedByUser || this.ws !== ws) return;
       this.onStatusChange('connected');
+      this.startClockSync();
       if (this.heartbeatTimer !== null) window.clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = window.setInterval(() => {
         this.send({ type: 'ping', ts: Date.now() });
@@ -100,6 +132,16 @@ export class InferenceWsClient {
     ws.onmessage = (event) => {
       try {
         const parsed = JSON.parse(event.data) as InferenceMessage;
+        if (parsed.type === 'clock_sync_ack') {
+          const tClientRecv = Date.now();
+          const offset =
+            (parsed.t_server_recv - parsed.t_client_send + (parsed.t_server_send - tClientRecv)) /
+            2;
+          this.clockSamples.push(offset);
+          if (this.clockSamples.length > 20) this.clockSamples.shift();
+          const sorted = [...this.clockSamples].sort((a, b) => a - b);
+          this.clockOffsetMs = sorted[Math.floor(sorted.length / 2)];
+        }
         this.onMessage(parsed);
       } catch (err) {
         console.warn('Invalid inference WS JSON:', err);
@@ -123,12 +165,48 @@ export class InferenceWsClient {
     };
   }
 
-  sendLandmarks(sequenceNumber: number, features: number[]): boolean {
+  getClockOffsetMs(): number {
+    return Math.round(this.clockOffsetMs * 10) / 10;
+  }
+
+  private startClockSync(): void {
+    this.clockSamples = [];
+    if (this.syncTimer !== null) {
+      window.clearInterval(this.syncTimer);
+      this.syncTimer = null;
+    }
+    let count = 0;
+    const sendSample = () => {
+      if (this.closedByUser || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+      count += 1;
+      this.send({ type: 'clock_sync', seq: count, t_client_send: Date.now() });
+      if (count >= 10 && this.syncTimer !== null) {
+        window.clearInterval(this.syncTimer);
+        this.syncTimer = null;
+      }
+    };
+    sendSample();
+    this.syncTimer = window.setInterval(sendSample, 60);
+  }
+
+  sendLandmarks(
+    sequenceNumber: number,
+    features: number[],
+    timestamps?: { t_capture: number; t_mp_done: number }
+  ): boolean {
+    const tWsSend = Date.now();
     return this.send({
       type: 'landmarks',
       session_id: this.roomId,
-      frame_timestamp: Date.now(),
+      frame_id: sequenceNumber,
+      frame_timestamp: tWsSend,
       sequence_number: sequenceNumber,
+      timestamps: {
+        t_capture: timestamps?.t_capture ?? tWsSend,
+        t_mp_done: timestamps?.t_mp_done ?? tWsSend,
+        t_ws_send: tWsSend,
+        t_clock_offset_ms: this.clockOffsetMs,
+      },
       features,
     });
   }
@@ -139,6 +217,7 @@ export class InferenceWsClient {
       text,
       is_final: isFinal,
       speech_end_ts: speechEndTs,
+      t_doctor_offset_ms: this.clockOffsetMs,
       timestamp: Date.now(),
     });
   }
@@ -169,6 +248,10 @@ export class InferenceWsClient {
     if (this.heartbeatTimer !== null) {
       window.clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
+    }
+    if (this.syncTimer !== null) {
+      window.clearInterval(this.syncTimer);
+      this.syncTimer = null;
     }
     if (this.ws) {
       this.ws.close();

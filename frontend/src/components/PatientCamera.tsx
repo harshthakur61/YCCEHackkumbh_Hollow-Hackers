@@ -75,8 +75,10 @@ export function PatientCamera({
       const canvas = canvasRef.current;
       if (!video || video.readyState < 2) return;
 
+      const tCapture = Date.now();
       const result = extractor.extract(video, now);
       if (!result) return;
+      const tMpDone = Date.now();
 
       frameCount += 1;
       if (now - fpsWindowStart >= 1000) {
@@ -98,7 +100,10 @@ export function PatientCamera({
 
       if (inferenceClient) {
         seq += 1;
-        inferenceClient.sendLandmarks(seq, result.features);
+        inferenceClient.sendLandmarks(seq, result.features, {
+          t_capture: tCapture,
+          t_mp_done: tMpDone,
+        });
       }
     };
 
