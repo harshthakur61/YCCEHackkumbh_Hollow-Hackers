@@ -15,6 +15,7 @@ frontend/.vite/
 # Evaluation & Artifacts
 evaluation/latest_run.json
 backend/data/
+logs/
 *.npy
 *.onnx
 *.pt
