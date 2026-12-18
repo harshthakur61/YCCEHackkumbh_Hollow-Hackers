@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import json
 import subprocess
 import sys
+import threading
 import zipfile
 from pathlib import Path
 
@@ -128,7 +131,60 @@ def verify_dataset_summary() -> None:
             print(f"  {split_name}: {len(lines)} entries", flush=True)
 
 
+_EXTRACT_LOCK = threading.Lock()
+
+
+def process_part(
+    idx: int,
+    total: int,
+    key: str,
+    url: str,
+    expected_md5: str,
+    size_bytes: int,
+) -> None:
+    marker = MARKERS_DIR / f"{key}.done"
+    if marker.exists():
+        print(f"[{idx}/{total}] SKIP {key} (.done exists)", flush=True)
+        return
+
+    zip_path = ZIPS_DIR / key
+    print(
+        f"[{idx}/{total}] Downloading {key} ({size_bytes / (1024**3):.2f} GB)...",
+        flush=True,
+    )
+    curl_download(url, zip_path, resume=True, expected_size=size_bytes)
+
+    if expected_md5:
+        actual_md5 = compute_md5(zip_path)
+        if actual_md5 != expected_md5:
+            print(
+                f"  [WARN] MD5 mismatch for {key} ({actual_md5} != {expected_md5}), re-downloading fresh once...",
+                flush=True,
+            )
+            zip_path.unlink(missing_ok=True)
+            curl_download(url, zip_path, resume=False, expected_size=size_bytes)
+            actual_md5 = compute_md5(zip_path)
+            if actual_md5 != expected_md5:
+                raise RuntimeError(
+                    f"MD5 mismatch for {key}: expected {expected_md5}, got {actual_md5}"
+                )
+        print(f"  [{idx}/{total}] MD5 verified ({key}): {actual_md5}", flush=True)
+
+    print(f"  [{idx}/{total}] Extracting {key} -> {INCLUDE_DIR}...", flush=True)
+    with _EXTRACT_LOCK:
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            zf.extractall(INCLUDE_DIR)
+
+    zip_path.unlink(missing_ok=True)
+    marker.write_text("ok\n", encoding="utf-8")
+    print(f"  [{idx}/{total}] Done {key} (zip removed).", flush=True)
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Parallel resumable INCLUDE downloader")
+    parser.add_argument("--workers", type=int, default=4)
+    args = parser.parse_args()
+
     INCLUDE_DIR.mkdir(parents=True, exist_ok=True)
     ZIPS_DIR.mkdir(parents=True, exist_ok=True)
     MARKERS_DIR.mkdir(parents=True, exist_ok=True)
@@ -153,47 +209,16 @@ def main() -> None:
             zip_entries.append((key, url, expected_md5, int(f.get("size", 0))))
 
     zip_entries.sort(key=lambda x: x[0])
-    print(f"Found {len(zip_entries)} zip parts in Zenodo record 4010759.", flush=True)
+    total = len(zip_entries)
+    print(f"Found {total} zip parts in Zenodo record 4010759 (workers={args.workers}).", flush=True)
 
-    for idx, (key, url, expected_md5, size_bytes) in enumerate(zip_entries, start=1):
-        marker = MARKERS_DIR / f"{key}.done"
-        if marker.exists():
-            print(f"[{idx}/{len(zip_entries)}] SKIP {key} (.done exists)", flush=True)
-            continue
-
-        zip_path = ZIPS_DIR / key
-        print(
-            f"[{idx}/{len(zip_entries)}] Downloading {key} ({size_bytes / (1024**3):.2f} GB)...",
-            flush=True,
-        )
-        curl_download(url, zip_path, resume=True, expected_size=size_bytes)
-
-        if expected_md5:
-            actual_md5 = compute_md5(zip_path)
-            if actual_md5 != expected_md5:
-                print(
-                    f"  [WARN] MD5 mismatch for {key} ({actual_md5} != {expected_md5}), re-downloading fresh once...",
-                    flush=True,
-                )
-                zip_path.unlink(missing_ok=True)
-                curl_download(url, zip_path, resume=False, expected_size=size_bytes)
-                actual_md5 = compute_md5(zip_path)
-                if actual_md5 != expected_md5:
-                    print(
-                        f"[ERROR] MD5 mismatch for {key}: expected {expected_md5}, got {actual_md5}",
-                        file=sys.stderr,
-                        flush=True,
-                    )
-                    sys.exit(2)
-            print(f"  MD5 verified: {actual_md5}", flush=True)
-
-        print(f"  Extracting {key} -> {INCLUDE_DIR}...", flush=True)
-        with zipfile.ZipFile(zip_path, "r") as zf:
-            zf.extractall(INCLUDE_DIR)
-
-        zip_path.unlink()
-        marker.write_text("ok\n", encoding="utf-8")
-        print(f"  Done {key} (zip removed).", flush=True)
+    with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
+        futures = [
+            pool.submit(process_part, idx, total, key, url, expected_md5, size_bytes)
+            for idx, (key, url, expected_md5, size_bytes) in enumerate(zip_entries, start=1)
+        ]
+        for fut in as_completed(futures):
+            fut.result()
 
     verify_dataset_summary()
 
