@@ -5,7 +5,6 @@ import { PatientCamera } from '../components/PatientCamera';
 import { SignPlayback } from '../components/SignPlayback';
 import { VideoCall } from '../components/VideoCall';
 import {
-  FaceQuality,
   InferenceMessage,
   InferenceWsClient,
   InferenceWsStatus,
@@ -26,7 +25,6 @@ export function Patient() {
   const [p2dLatencyMs, setP2dLatencyMs] = useState<number | null>(null);
   const [d2pLatencyMs, setD2pLatencyMs] = useState<number | null>(null);
   const [inferenceMs, setInferenceMs] = useState<number | null>(null);
-  const [faceQuality, setFaceQuality] = useState<FaceQuality>('uncalibrated');
 
   useEffect(() => {
     const client = new InferenceWsClient({
@@ -37,11 +35,9 @@ export function Patient() {
         if (msg.type === 'landmark_ack') {
           setActiveGlosses(msg.active_glosses);
           if (msg.inference_ms > 0) setInferenceMs(msg.inference_ms);
-          if (msg.face_quality) setFaceQuality(msg.face_quality);
         } else if (msg.type === 'isl_prediction') {
           setLatestPrediction(msg);
           setP2dLatencyMs(msg.latency_ms);
-          if (msg.face_quality) setFaceQuality(msg.face_quality);
           setDoctorNotice(null);
         } else if (msg.type === 'prediction_feedback') {
           if (msg.action === 'repeat_requested') {
@@ -159,7 +155,6 @@ export function Patient() {
             localStream={stream}
             inferenceClient={clientRef.current}
             inferenceStatus={inferenceStatus}
-            faceQuality={faceQuality}
           />
         )}
       />

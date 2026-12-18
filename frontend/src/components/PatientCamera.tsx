@@ -1,58 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
-import { Eye, EyeOff, Cpu, Smile, RefreshCw } from 'lucide-react';
+import { Eye, EyeOff, Cpu } from 'lucide-react';
 import {
   drawLandmarksOverlay,
   MediaPipeExtractor,
 } from '../services/mediapipe';
-import { FaceQuality, InferenceWsClient, InferenceWsStatus } from '../services/inferenceWs';
+import { InferenceWsClient, InferenceWsStatus } from '../services/inferenceWs';
 import type { WorkerOutMessage } from '../workers/mediapipe.worker';
 
 interface PatientCameraProps {
   localStream: MediaStream | null;
   inferenceClient: InferenceWsClient | null;
   inferenceStatus: InferenceWsStatus;
-  faceQuality?: FaceQuality;
   targetFps?: number;
   includeFace?: boolean;
 }
 
-const CALIBRATION_TARGET_FRAMES = 45; // ~3 seconds at 15 FPS
-const NMM_STAT_DIM = 19; // 16 blendshapes + 3 head Euler angles
-
-function computeNmmCalibrationStats(samples: number[][]): { mean: number[]; std: number[] } {
-  const mean = new Array<number>(NMM_STAT_DIM).fill(0);
-  const n = samples.length;
-  for (const row of samples) {
-    for (let i = 0; i < NMM_STAT_DIM; i++) {
-      mean[i] += row[i] ?? 0;
-    }
-  }
-  for (let i = 0; i < NMM_STAT_DIM; i++) {
-    mean[i] /= n;
-  }
-
-  const std = new Array<number>(NMM_STAT_DIM).fill(0);
-  for (const row of samples) {
-    for (let i = 0; i < NMM_STAT_DIM; i++) {
-      const diff = (row[i] ?? 0) - mean[i];
-      std[i] += diff * diff;
-    }
-  }
-  for (let i = 0; i < NMM_STAT_DIM; i++) {
-    const floor = i < 16 ? 0.02 : 1.5;
-    std[i] = Math.max(Math.sqrt(std[i] / n), floor);
-  }
-  return { mean, std };
-}
-
 const DEFAULT_FPS = Number(import.meta.env.VITE_MP_FPS ?? 15) || 15;
-const DEFAULT_INCLUDE_FACE = import.meta.env.VITE_INCLUDE_FACE !== 'false';
+const DEFAULT_INCLUDE_FACE = import.meta.env.VITE_INCLUDE_FACE === 'true';
 
 export function PatientCamera({
   localStream,
   inferenceClient,
   inferenceStatus,
-  faceQuality = 'uncalibrated',
   targetFps = DEFAULT_FPS,
   includeFace = DEFAULT_INCLUDE_FACE,
 }: PatientCameraProps) {
@@ -63,30 +32,9 @@ export function PatientCamera({
   const [modelMode, setModelMode] = useState<'worker' | 'main'>('worker');
   const [modelError, setModelError] = useState<string | null>(null);
   const [fps, setFps] = useState(0);
-  const [calibState, setCalibState] = useState<'calibrating' | 'calibrated' | 'skipped'>(
-    includeFace ? 'calibrating' : 'skipped'
-  );
-  const [calibCount, setCalibCount] = useState(0);
 
   const showOverlayRef = useRef(showOverlay);
   showOverlayRef.current = showOverlay;
-  const calibStateRef = useRef(calibState);
-  calibStateRef.current = calibState;
-  const calibSamplesRef = useRef<number[][]>([]);
-  const sentCalibRef = useRef<{ mean: number[]; std: number[] } | null>(null);
-
-  const handleRestartCalibration = () => {
-    calibSamplesRef.current = [];
-    sentCalibRef.current = null;
-    setCalibCount(0);
-    setCalibState('calibrating');
-  };
-
-  useEffect(() => {
-    if (inferenceStatus === 'connected' && inferenceClient && sentCalibRef.current) {
-      inferenceClient.sendNmmCalibration(sentCalibRef.current.mean, sentCalibRef.current.std);
-    }
-  }, [inferenceStatus, inferenceClient]);
 
   useEffect(() => {
     if (videoRef.current) {
@@ -163,53 +111,19 @@ export function PatientCamera({
           const ctx = canvas.getContext('2d');
           if (ctx) {
             if (showOverlayRef.current) {
-              drawLandmarksOverlay(
-                ctx,
-                { hands: msg.hands, pose: msg.pose, faceLandmarks: msg.faceLandmarks },
-                canvas.width,
-                canvas.height
-              );
+              drawLandmarksOverlay(ctx, { hands: msg.hands, pose: msg.pose }, canvas.width, canvas.height);
             } else {
               ctx.clearRect(0, 0, canvas.width, canvas.height);
             }
           }
         }
 
-        const collectCalibration = (nmmFeatures: number[]) => {
-          if (
-            !includeFace ||
-            calibStateRef.current !== 'calibrating' ||
-            nmmFeatures.length < 20 ||
-            (nmmFeatures[19] ?? 0) <= 0.5
-          ) {
-            return;
-          }
-          calibSamplesRef.current.push(nmmFeatures.slice(0, NMM_STAT_DIM));
-          const count = calibSamplesRef.current.length;
-          setCalibCount(count);
-          if (count >= CALIBRATION_TARGET_FRAMES) {
-            const stats = computeNmmCalibrationStats(calibSamplesRef.current);
-            sentCalibRef.current = stats;
-            calibStateRef.current = 'calibrated';
-            setCalibState('calibrated');
-            inferenceClient?.sendNmmCalibration(stats.mean, stats.std);
-          }
-        };
-
-        collectCalibration(msg.nmmFeatures);
-
         if (inferenceClient) {
           seq += 1;
-          inferenceClient.sendLandmarks(
-            seq,
-            msg.features,
-            {
-              t_capture: msg.tCapture,
-              t_mp_done: msg.tMpDone,
-            },
-            true,
-            msg.nmmFeatures
-          );
+          inferenceClient.sendLandmarks(seq, msg.features, {
+            t_capture: msg.tCapture,
+            t_mp_done: msg.tMpDone,
+          });
         }
       };
       worker.onerror = (err) => {
@@ -280,36 +194,12 @@ export function PatientCamera({
         }
       }
 
-      if (
-        includeFace &&
-        calibStateRef.current === 'calibrating' &&
-        result.nmmFeatures.length >= 20 &&
-        (result.nmmFeatures[19] ?? 0) > 0.5
-      ) {
-        calibSamplesRef.current.push(result.nmmFeatures.slice(0, NMM_STAT_DIM));
-        const count = calibSamplesRef.current.length;
-        setCalibCount(count);
-        if (count >= CALIBRATION_TARGET_FRAMES) {
-          const stats = computeNmmCalibrationStats(calibSamplesRef.current);
-          sentCalibRef.current = stats;
-          calibStateRef.current = 'calibrated';
-          setCalibState('calibrated');
-          inferenceClient?.sendNmmCalibration(stats.mean, stats.std);
-        }
-      }
-
       if (inferenceClient) {
         seq += 1;
-        inferenceClient.sendLandmarks(
-          seq,
-          result.features,
-          {
-            t_capture: tCapture,
-            t_mp_done: tMpDone,
-          },
-          true,
-          result.nmmFeatures
-        );
+        inferenceClient.sendLandmarks(seq, result.features, {
+          t_capture: tCapture,
+          t_mp_done: tMpDone,
+        });
       }
     };
 
@@ -417,95 +307,6 @@ export function PatientCamera({
           {showOverlay ? 'Hide Landmarks' : 'Show Landmarks'}
         </button>
       </div>
-
-      {/* Bottom NMM Calibration & Face Framing Hint (non-blocking during signing) */}
-      {includeFace && (
-        <div
-          style={{
-            position: 'absolute',
-            bottom: '10px',
-            left: '10px',
-            right: '10px',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: '8px',
-            flexWrap: 'wrap',
-            pointerEvents: 'none',
-          }}
-        >
-          <div
-            style={{
-              padding: '5px 10px',
-              borderRadius: '8px',
-              background:
-                faceQuality === 'unavailable'
-                  ? 'rgba(127, 29, 29, 0.88)'
-                  : calibState === 'calibrating'
-                    ? 'rgba(12, 74, 110, 0.9)'
-                    : 'rgba(2, 6, 23, 0.82)',
-              border:
-                faceQuality === 'unavailable'
-                  ? '1px solid rgba(248, 113, 113, 0.65)'
-                  : '1px solid rgba(56, 189, 248, 0.35)',
-              fontSize: '12px',
-              color: '#f8fafc',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              pointerEvents: 'auto',
-            }}
-          >
-            <Smile size={13} color={faceQuality === 'unavailable' ? '#fca5a5' : '#38bdf8'} />
-            <span>
-              {faceQuality === 'unavailable'
-                ? 'Face not clearly visible — center face & avoid turning away'
-                : calibState === 'calibrating'
-                  ? `Relax your face for 3s to calibrate (${calibCount}/${CALIBRATION_TARGET_FRAMES})`
-                  : calibState === 'calibrated'
-                    ? 'Neutral face calibrated'
-                    : 'Uncalibrated (using population baseline)'}
-            </span>
-          </div>
-
-          <div style={{ display: 'inline-flex', gap: '6px', pointerEvents: 'auto' }}>
-            {calibState === 'calibrating' ? (
-              <button
-                type="button"
-                onClick={() => setCalibState('skipped')}
-                style={{
-                  padding: '4px 10px',
-                  borderRadius: '8px',
-                  border: '1px solid rgba(148, 163, 184, 0.35)',
-                  background: 'rgba(2, 6, 23, 0.85)',
-                  color: '#e2e8f0',
-                  fontSize: '12px',
-                }}
-              >
-                Skip
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleRestartCalibration}
-                style={{
-                  padding: '4px 10px',
-                  borderRadius: '8px',
-                  border: '1px solid rgba(148, 163, 184, 0.35)',
-                  background: 'rgba(2, 6, 23, 0.85)',
-                  color: '#e2e8f0',
-                  fontSize: '12px',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                }}
-              >
-                <RefreshCw size={12} /> Recalibrate
-              </button>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

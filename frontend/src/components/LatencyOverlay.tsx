@@ -1,9 +1,4 @@
-import {
-  FaceQuality,
-  FrameTimestamps,
-  LandmarkAckPayload,
-  NmmTag,
-} from '../services/inferenceWs';
+import { FrameTimestamps } from '../services/inferenceWs';
 
 export interface LatencySample {
   frameId: number;
@@ -11,7 +6,6 @@ export interface LatencySample {
   mpToWsSend: number;
   wsUpCorr: number;
   modelMs: number;
-  nmmMs: number;
   clinicalMs: number;
   wsDownCorr: number;
   doctorToTts: number | null;
@@ -32,7 +26,6 @@ export function computeLatencySample(
     t_ws_recv,
     t_model_start,
     t_model_end,
-    t_nmm_ms,
     t_gloss_emit,
     t_clinical_done,
     t_recv,
@@ -56,7 +49,6 @@ export function computeLatencySample(
     t_model_start !== undefined && t_model_end !== undefined
       ? Math.max(0, t_model_end - t_model_start)
       : 0;
-  const nmmMs = t_nmm_ms !== undefined ? Math.max(0, t_nmm_ms) : 0;
   const clinicalMs =
     t_gloss_emit !== undefined ? Math.max(0, t_clinical_done - t_gloss_emit) : 0;
   const wsDownCorr = Math.max(0, t_recv + doctorClockOffsetMs - t_clinical_done);
@@ -73,7 +65,6 @@ export function computeLatencySample(
     mpToWsSend,
     wsUpCorr,
     modelMs,
-    nmmMs,
     clinicalMs,
     wsDownCorr,
     doctorToTts,
@@ -98,10 +89,6 @@ interface LatencyOverlayProps {
   visible: boolean;
   samples: LatencySample[];
   doctorClockOffsetMs: number;
-  nmmZScores?: LandmarkAckPayload['nmm_zscores'];
-  nmmTags?: NmmTag[];
-  faceQuality?: FaceQuality;
-  lastFrameNmmMs?: number | null;
   onClose: () => void;
 }
 
@@ -109,10 +96,6 @@ export function LatencyOverlay({
   visible,
   samples,
   doctorClockOffsetMs,
-  nmmZScores,
-  nmmTags = [],
-  faceQuality = 'uncalibrated',
-  lastFrameNmmMs = null,
   onClose,
 }: LatencyOverlayProps) {
   if (!visible) return null;
@@ -122,7 +105,6 @@ export function LatencyOverlay({
     { label: 'MP → WS Send', vals: samples.map((s) => s.mpToWsSend) },
     { label: 'WS Up (corr.)', vals: samples.map((s) => s.wsUpCorr) },
     { label: 'Model Inference', vals: samples.map((s) => s.modelMs) },
-    { label: 'NMM Module', vals: samples.map((s) => s.nmmMs) },
     { label: 'Clinical + Gate', vals: samples.map((s) => s.clinicalMs) },
     { label: 'WS Down (corr.)', vals: samples.map((s) => s.wsDownCorr) },
     {
@@ -198,33 +180,6 @@ export function LatencyOverlay({
           })}
         </tbody>
       </table>
-
-      <div
-        style={{
-          marginTop: '10px',
-          paddingTop: '8px',
-          borderTop: '1px solid rgba(148, 163, 184, 0.2)',
-          fontFamily: 'monospace',
-          fontSize: '11px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '4px',
-        }}
-      >
-        <div style={{ color: '#38bdf8', fontWeight: 700 }}>
-          NMM Telemetry ({faceQuality}) {lastFrameNmmMs !== null ? `• ${lastFrameNmmMs.toFixed(2)} ms/frame` : ''}
-        </div>
-        {nmmZScores ? (
-          <div style={{ color: '#cbd5e1' }}>
-            brow+={nmmZScores.browRaise.toFixed(2)} brow-={nmmZScores.browFurrow.toFixed(2)} eye={nmmZScores.eyeWide.toFixed(2)} jaw={nmmZScores.jawOpen.toFixed(2)} | yaw={nmmZScores.yawDeg.toFixed(1)}° pitch={nmmZScores.pitchDeg.toFixed(1)}°
-          </div>
-        ) : (
-          <div style={{ color: '#64748b' }}>Awaiting live facial z-score frames...</div>
-        )}
-        <div style={{ color: nmmTags.length > 0 ? '#fde68a' : '#64748b' }}>
-          Tags: {nmmTags.length > 0 ? nmmTags.map((t) => `${t.type}(${t.confidence.toFixed(2)}${t.possible ? ',possible' : ''})`).join(', ') : 'none'}
-        </div>
-      </div>
     </aside>
   );
 }

@@ -15,18 +15,29 @@ from fastapi import WebSocket, WebSocketDisconnect
 
 from clinical import reconstruct_clinical_english
 from confidence import gate_prediction
-from nmm import NmmDetector
-from recognition import ContinuousISLRecognizer
+from recognition import MODELS_DIR, ContinuousISLRecognizer
 
 logger = logging.getLogger("med04.inference_ws")
+
+
+def _create_live_recognizer() -> ContinuousISLRecognizer:
+    """Prefer the 144-dim hands+pose model when available (no face tracking needed)."""
+    m144 = MODELS_DIR / "clinical_gru_144.pt"
+    l144 = MODELS_DIR / "label_map_144.json"
+    if m144.exists() and l144.exists():
+        return ContinuousISLRecognizer(
+            expected_input_dim=144,
+            model_path=m144,
+            label_map_path=l144,
+        )
+    return ContinuousISLRecognizer()
 
 
 @dataclass
 class InferenceRoom:
     room_id: str
     peers: dict[str, WebSocket] = field(default_factory=dict)
-    recognizer: ContinuousISLRecognizer = field(default_factory=ContinuousISLRecognizer)
-    nmm_detector: NmmDetector = field(default_factory=NmmDetector)
+    recognizer: ContinuousISLRecognizer = field(default_factory=_create_live_recognizer)
     last_frame_id: int = 0
     last_frame_timestamps: dict[str, float] = field(default_factory=dict)
     last_broadcast_glosses: list[str] = field(default_factory=list)
@@ -233,38 +244,17 @@ async def inference_endpoint(
                 )
                 continue
 
-            if msg_type == "nmm_calibration":
-                mean = data.get("mean")
-                std = data.get("std")
-                if isinstance(mean, list) and isinstance(std, list):
-                    try:
-                        room.nmm_detector.set_calibration(mean, std)
-                        await websocket.send_text(json.dumps({"type": "nmm_calibration_ack", "status": "ok"}))
-                    except Exception as exc:
-                        await websocket.send_text(json.dumps({"type": "error", "message": f"Invalid calibration: {exc}"}))
-                continue
-
             if msg_type == "landmarks":
                 if not features:
                     continue
 
-                expected_dim = getattr(room.recognizer, "input_dim", 152)
+                expected_dim = getattr(room.recognizer, "input_dim", 144)
                 if feature_dim != expected_dim:
                     await websocket.send_text(
                         json.dumps(
                             {
                                 "type": "error",
                                 "message": f"Feature dim mismatch: model expects {expected_dim}, got {feature_dim}",
-                            }
-                        )
-                    )
-                    continue
-                if nmm_features and len(nmm_features) != 20:
-                    await websocket.send_text(
-                        json.dumps(
-                            {
-                                "type": "error",
-                                "message": f"NMM dim mismatch: expected 20, got {len(nmm_features)}",
                             }
                         )
                     )
@@ -276,15 +266,9 @@ async def inference_endpoint(
                     "t_ws_recv": t_ws_recv,
                 }
 
-                def _process_frame():
-                    r = room.recognizer.push_frame(features, frame_ts)
-                    collect_nmm = r.state != "no_sign" or bool(r.phrase_glosses)
-                    n_stats = room.nmm_detector.push_frame(nmm_features, frame_ts, collect=collect_nmm)
-                    return r, n_stats
-
-                # Run PyTorch + NMM processing off the asyncio event loop
+                # Run PyTorch inference off the asyncio event loop
                 try:
-                    rec, nmm_stats = await asyncio.to_thread(_process_frame)
+                    rec = await asyncio.to_thread(room.recognizer.push_frame, features, frame_ts)
                 except Exception as exc:
                     logger.warning("Skipping malformed landmark frame: %s", exc)
                     continue
@@ -299,16 +283,6 @@ async def inference_endpoint(
                             "frame_timestamp": frame_ts,
                             "server_timestamp": now_ms,
                             "inference_ms": round(rec.inference_ms, 2),
-                            "nmm_ms": nmm_stats.nmm_ms,
-                            "face_quality": nmm_stats.face_quality,
-                            "nmm_zscores": {
-                                "browRaise": nmm_stats.brow_raise_z,
-                                "browFurrow": nmm_stats.brow_furrow_z,
-                                "eyeWide": nmm_stats.eye_wide_z,
-                                "jawOpen": nmm_stats.jaw_open_z,
-                                "yawDeg": nmm_stats.yaw_deg,
-                                "pitchDeg": nmm_stats.pitch_deg,
-                            },
                             "state": rec.state,
                             "motion_energy": round(rec.motion_energy, 4),
                             "active_glosses": rec.phrase_glosses,
@@ -327,19 +301,14 @@ async def inference_endpoint(
                     )
 
                 if rec.state == "phrase_ready" and rec.phrase_glosses:
-                    nmm_tags, face_quality, nmm_fin_ms = await asyncio.to_thread(
-                        room.nmm_detector.finalize_span, rec.phrase_glosses
-                    )
-                    statement_sentence = reconstruct_clinical_english(rec.phrase_glosses, nmm=None)
-                    fused_sentence = reconstruct_clinical_english(rec.phrase_glosses, nmm=nmm_tags)
-                    gated = gate_prediction(rec.confidence, fused_sentence, nmm_tags=nmm_tags)
+                    sentence = reconstruct_clinical_english(rec.phrase_glosses)
+                    gated = gate_prediction(rec.confidence, sentence)
                     t_clinical_done = time.time() * 1000.0
                     latency_ms = max(0, int(t_clinical_done - rec.gesture_end_ts_ms))
                     timestamps = {
                         **room.last_frame_timestamps,
                         "t_model_start": rec.t_model_start,
                         "t_model_end": rec.t_model_end,
-                        "t_nmm_ms": round(nmm_stats.nmm_ms + nmm_fin_ms, 3),
                         "t_gloss_emit": rec.t_gloss_emit,
                         "t_clinical_done": t_clinical_done,
                     }
@@ -348,13 +317,9 @@ async def inference_endpoint(
                         "frame_id": room.last_frame_id,
                         "timestamps": timestamps,
                         "glosses": rec.phrase_glosses,
-                        "raw_glosses": rec.phrase_glosses,
-                        "statement_sentence": statement_sentence,
                         "sentence": gated.sentence,
                         "confidence": round(gated.effective_confidence, 3),
                         "status": gated.status,
-                        "nmm": [t.to_dict() for t in nmm_tags],
-                        "face_quality": face_quality,
                         "latency_ms": latency_ms,
                         "timestamp": int(t_clinical_done),
                     }
@@ -374,7 +339,6 @@ async def inference_endpoint(
 
             elif msg_type == "reset_recognizer":
                 room.recognizer.reset()
-                room.nmm_detector.reset_span()
                 await websocket.send_text(json.dumps({"type": "recognizer_reset"}))
 
     except WebSocketDisconnect:

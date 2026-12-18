@@ -346,63 +346,13 @@ export interface Point3D {
   z: number;
 }
 
-const FACE_CONTOURS: Array<{ indices: number[]; stroke: string; dot: string }> = [
-  // Left eyebrow
-  { indices: [70, 63, 105, 66, 107], stroke: 'rgba(250, 204, 21, 0.85)', dot: '#fde047' },
-  // Right eyebrow
-  { indices: [300, 293, 334, 296, 336], stroke: 'rgba(250, 204, 21, 0.85)', dot: '#fde047' },
-  // Left eye
-  { indices: [33, 160, 158, 133, 153, 144, 33], stroke: 'rgba(56, 189, 248, 0.75)', dot: '#7dd3fc' },
-  // Right eye
-  { indices: [263, 387, 385, 362, 380, 373, 263], stroke: 'rgba(56, 189, 248, 0.75)', dot: '#7dd3fc' },
-  // Outer lips
-  { indices: [61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185, 61], stroke: 'rgba(52, 211, 153, 0.8)', dot: '#6ee7b7' },
-  // Nose bridge & tip
-  { indices: [168, 6, 197, 195, 5, 4, 1], stroke: 'rgba(148, 163, 184, 0.6)', dot: '#cbd5e1' },
-  // Face oval
-  { indices: [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109, 10], stroke: 'rgba(148, 163, 184, 0.35)', dot: 'rgba(203, 213, 225, 0.65)' },
-];
-
 export function drawLandmarksOverlay(
   ctx: CanvasRenderingContext2D,
-  result: { hands: Point3D[][]; pose: Point3D[]; faceLandmarks?: Point3D[] },
+  result: { hands: Point3D[][]; pose: Point3D[] },
   width: number,
   height: number
 ): void {
   ctx.clearRect(0, 0, width, height);
-
-  // Face contours & key NMM landmark dots
-  const face = result.faceLandmarks;
-  if (face && face.length > 0) {
-    ctx.lineWidth = 1.5;
-    for (const group of FACE_CONTOURS) {
-      ctx.strokeStyle = group.stroke;
-      ctx.fillStyle = group.dot;
-      ctx.beginPath();
-      let started = false;
-      for (const idx of group.indices) {
-        const pt = face[idx];
-        if (!pt) continue;
-        const x = pt.x * width;
-        const y = pt.y * height;
-        if (!started) {
-          ctx.moveTo(x, y);
-          started = true;
-        } else {
-          ctx.lineTo(x, y);
-        }
-      }
-      if (started) ctx.stroke();
-
-      for (const idx of group.indices) {
-        const pt = face[idx];
-        if (!pt) continue;
-        ctx.beginPath();
-        ctx.arc(pt.x * width, pt.y * height, 1.8, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-  }
 
   ctx.strokeStyle = 'rgba(52, 211, 153, 0.8)';
   ctx.lineWidth = 2;
