@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/.vite/
+*.local
+
+# Evaluation & Artifacts
+evaluation/latest_run.json
+backend/data/
+*.npy
+*.onnx
+*.pt
+*.pth
+
+# OS
+.DS_Store

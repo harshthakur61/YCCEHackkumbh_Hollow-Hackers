@@ -1,0 +1,14 @@
+{
+  "id_to_label": [
+    "CHEST",
+    "HEAD",
+    "I",
+    "PAIN"
+  ],
+  "label_to_id": {
+    "CHEST": 0,
+    "HEAD": 1,
+    "I": 2,
+    "PAIN": 3
+  }
+}

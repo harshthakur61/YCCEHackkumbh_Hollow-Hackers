@@ -1,0 +1,255 @@
+import {
+  FaceLandmarker,
+  FilesetResolver,
+  HandLandmarker,
+  NormalizedLandmark,
+  PoseLandmarker,
+} from '@mediapipe/tasks-vision';
+
+export const FEATURE_DIM = 152;
+
+const WASM_ROOT =
+  'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/wasm';
+const HAND_MODEL =
+  'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+const POSE_MODEL =
+  'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+const FACE_MODEL =
+  'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+
+export interface HolisticFrameResult {
+  hands: NormalizedLandmark[][];
+  pose: NormalizedLandmark[];
+  faceLandmarks: NormalizedLandmark[];
+  faceBlendshapes: Map<string, number>;
+  features: number[];
+}
+
+export class MediaPipeExtractor {
+  private handLandmarker: HandLandmarker | null = null;
+  private poseLandmarker: PoseLandmarker | null = null;
+  private faceLandmarker: FaceLandmarker | null = null;
+  private initPromise: Promise<void> | null = null;
+
+  async init(): Promise<void> {
+    if (this.initPromise) return this.initPromise;
+    this.initPromise = this._loadModels();
+    return this.initPromise;
+  }
+
+  private async _loadModels(): Promise<void> {
+    const vision = await FilesetResolver.forVisionTasks(WASM_ROOT);
+
+    const [hand, pose, face] = await Promise.all([
+      HandLandmarker.createFromOptions(vision, {
+        baseOptions: { modelAssetPath: HAND_MODEL, delegate: 'GPU' },
+        runningMode: 'VIDEO',
+        numHands: 2,
+        minHandDetectionConfidence: 0.45,
+        minHandPresenceConfidence: 0.45,
+        minTrackingConfidence: 0.45,
+      }),
+      PoseLandmarker.createFromOptions(vision, {
+        baseOptions: { modelAssetPath: POSE_MODEL, delegate: 'GPU' },
+        runningMode: 'VIDEO',
+        numPoses: 1,
+        minPoseDetectionConfidence: 0.45,
+        minPosePresenceConfidence: 0.45,
+        minTrackingConfidence: 0.45,
+      }),
+      FaceLandmarker.createFromOptions(vision, {
+        baseOptions: { modelAssetPath: FACE_MODEL, delegate: 'GPU' },
+        runningMode: 'VIDEO',
+        numFaces: 1,
+        outputFaceBlendshapes: true,
+        minFaceDetectionConfidence: 0.45,
+        minFacePresenceConfidence: 0.45,
+        minTrackingConfidence: 0.45,
+      }),
+    ]);
+
+    this.handLandmarker = hand;
+    this.poseLandmarker = pose;
+    this.faceLandmarker = face;
+  }
+
+  extract(video: HTMLVideoElement, timestampMs: number): HolisticFrameResult | null {
+    if (
+      !this.handLandmarker ||
+      !this.poseLandmarker ||
+      !this.faceLandmarker ||
+      video.readyState < 2
+    ) {
+      return null;
+    }
+
+    const handRes = this.handLandmarker.detectForVideo(video, timestampMs);
+    const poseRes = this.poseLandmarker.detectForVideo(video, timestampMs);
+    const faceRes = this.faceLandmarker.detectForVideo(video, timestampMs);
+
+    const hands = handRes.landmarks ?? [];
+    const pose = poseRes.landmarks?.[0] ?? [];
+    const faceLandmarks = faceRes.faceLandmarks?.[0] ?? [];
+
+    const blendMap = new Map<string, number>();
+    const categories = faceRes.faceBlendshapes?.[0]?.categories ?? [];
+    for (const cat of categories) {
+      blendMap.set(cat.categoryName, cat.score);
+    }
+
+    const features = buildNormalizedFeatureVector(hands, pose, faceLandmarks, blendMap);
+    return { hands, pose, faceLandmarks, faceBlendshapes: blendMap, features };
+  }
+
+  close(): void {
+    this.handLandmarker?.close();
+    this.poseLandmarker?.close();
+    this.faceLandmarker?.close();
+    this.handLandmarker = null;
+    this.poseLandmarker = null;
+    this.faceLandmarker = null;
+    this.initPromise = null;
+  }
+}
+
+/**
+ * Normalize hands (21x2x3 = 126), upper-body pose (6x3 = 18), and
+ * facial non-manual markers (8) relative to shoulder center and torso scale.
+ */
+export function buildNormalizedFeatureVector(
+  hands: NormalizedLandmark[][],
+  pose: NormalizedLandmark[],
+  faceLandmarks: NormalizedLandmark[],
+  blendshapes: Map<string, number>
+): number[] {
+  const features = new Array<number>(FEATURE_DIM).fill(0);
+
+  // Pose indices: 11=left_shoulder, 12=right_shoulder, 13=left_elbow, 14=right_elbow, 15=left_wrist, 16=right_wrist
+  const leftShoulder = pose[11];
+  const rightShoulder = pose[12];
+
+  const cx =
+    leftShoulder && rightShoulder ? (leftShoulder.x + rightShoulder.x) * 0.5 : 0.5;
+  const cy =
+    leftShoulder && rightShoulder ? (leftShoulder.y + rightShoulder.y) * 0.5 : 0.5;
+  const cz =
+    leftShoulder && rightShoulder ? (leftShoulder.z + rightShoulder.z) * 0.5 : 0.0;
+
+  const rawScale =
+    leftShoulder && rightShoulder
+      ? Math.hypot(leftShoulder.x - rightShoulder.x, leftShoulder.y - rightShoulder.y)
+      : 0.25;
+  const scale = Math.max(rawScale, 0.05);
+
+  // 1. Both hands: 2 * 21 * 3 = 126
+  let offset = 0;
+  for (let h = 0; h < 2; h++) {
+    const hand = hands[h];
+    if (hand && hand.length >= 21) {
+      for (let i = 0; i < 21; i++) {
+        const lm = hand[i];
+        features[offset++] = (lm.x - cx) / scale;
+        features[offset++] = (lm.y - cy) / scale;
+        features[offset++] = (lm.z - cz) / scale;
+      }
+    } else {
+      offset += 63;
+    }
+  }
+
+  // 2. Upper-body pose: 6 * 3 = 18
+  const upperIndices = [11, 12, 13, 14, 15, 16];
+  for (const idx of upperIndices) {
+    const lm = pose[idx];
+    if (lm) {
+      features[offset++] = (lm.x - cx) / scale;
+      features[offset++] = (lm.y - cy) / scale;
+      features[offset++] = (lm.z - cz) / scale;
+    } else {
+      offset += 3;
+    }
+  }
+
+  // 3. Facial non-manual markers (8 floats)
+  features[offset++] = blendshapes.get('browInnerUp') ?? 0;
+  features[offset++] = blendshapes.get('browOuterUpLeft') ?? 0;
+  features[offset++] = blendshapes.get('browOuterUpRight') ?? 0;
+  features[offset++] = blendshapes.get('jawOpen') ?? 0;
+  features[offset++] = blendshapes.get('mouthSmileLeft') ?? 0;
+  features[offset++] = blendshapes.get('mouthSmileRight') ?? 0;
+
+  // Head tilt/nod proxy from nose tip (1) vs mid-eye (33, 263)
+  const nose = faceLandmarks[1];
+  const leftEye = faceLandmarks[33];
+  const rightEye = faceLandmarks[263];
+  if (nose && leftEye && rightEye) {
+    const eyeMidX = (leftEye.x + rightEye.x) * 0.5;
+    const eyeMidY = (leftEye.y + rightEye.y) * 0.5;
+    features[offset++] = (nose.y - eyeMidY) / scale;
+    features[offset++] = (nose.x - eyeMidX) / scale;
+  }
+
+  return features.map((v) => (Number.isFinite(v) ? v : 0));
+}
+
+const HAND_CONNECTIONS: Array<[number, number]> = [
+  [0, 1], [1, 2], [2, 3], [3, 4],
+  [0, 5], [5, 6], [6, 7], [7, 8],
+  [5, 9], [9, 10], [10, 11], [11, 12],
+  [9, 13], [13, 14], [14, 15], [15, 16],
+  [13, 17], [17, 18], [18, 19], [19, 20],
+  [0, 17],
+];
+
+const UPPER_POSE_CONNECTIONS: Array<[number, number]> = [
+  [11, 12],
+  [11, 13],
+  [13, 15],
+  [12, 14],
+  [14, 16],
+];
+
+export function drawLandmarksOverlay(
+  ctx: CanvasRenderingContext2D,
+  result: HolisticFrameResult,
+  width: number,
+  height: number
+): void {
+  ctx.clearRect(0, 0, width, height);
+
+  // Upper body pose
+  ctx.strokeStyle = 'rgba(52, 211, 153, 0.8)';
+  ctx.lineWidth = 2;
+  for (const [a, b] of UPPER_POSE_CONNECTIONS) {
+    const p1 = result.pose[a];
+    const p2 = result.pose[b];
+    if (p1 && p2) {
+      ctx.beginPath();
+      ctx.moveTo(p1.x * width, p1.y * height);
+      ctx.lineTo(p2.x * width, p2.y * height);
+      ctx.stroke();
+    }
+  }
+
+  // Hands
+  result.hands.forEach((hand, idx) => {
+    ctx.strokeStyle = idx === 0 ? '#38bdf8' : '#f472b6';
+    ctx.fillStyle = idx === 0 ? '#7dd3fc' : '#f9a8d4';
+    ctx.lineWidth = 2;
+    for (const [a, b] of HAND_CONNECTIONS) {
+      const p1 = hand[a];
+      const p2 = hand[b];
+      if (p1 && p2) {
+        ctx.beginPath();
+        ctx.moveTo(p1.x * width, p1.y * height);
+        ctx.lineTo(p2.x * width, p2.y * height);
+        ctx.stroke();
+      }
+    }
+    for (const lm of hand) {
+      ctx.beginPath();
+      ctx.arc(lm.x * width, lm.y * height, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+}

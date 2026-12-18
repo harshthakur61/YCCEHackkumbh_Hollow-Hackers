@@ -1,0 +1,98 @@
+{
+  "dataset": "MED-04 Held-Out Clinical ISL Evaluation Set",
+  "split_policy": "signer_independent",
+  "train_signers": ["S01", "S02", "S03", "S04"],
+  "test_signers": ["S05", "S06"],
+  "phrases": [
+    {
+      "id": "cp-01",
+      "signer": "S05",
+      "glosses": ["I", "STOMACH", "PAIN", "FEVER"],
+      "english": "I am experiencing stomach pain and fever."
+    },
+    {
+      "id": "cp-02",
+      "signer": "S05",
+      "glosses": ["HEAD", "PAIN", "SEVERE", "YESTERDAY"],
+      "english": "I have had severe headache since yesterday."
+    },
+    {
+      "id": "cp-03",
+      "signer": "S06",
+      "glosses": ["CHEST", "PAIN", "BREATH", "DIFFICULT"],
+      "english": "I have chest pain and difficulty breathing."
+    },
+    {
+      "id": "cp-04",
+      "signer": "S05",
+      "glosses": ["THROAT", "PAIN", "COUGH", "THREE", "DAY"],
+      "english": "I have had a sore throat and cough for three days."
+    },
+    {
+      "id": "cp-05",
+      "signer": "S06",
+      "glosses": ["I", "FEVER", "TWO", "DAY"],
+      "english": "I have had a fever for two days."
+    },
+    {
+      "id": "cp-06",
+      "signer": "S05",
+      "glosses": ["I", "DIZZY", "VOMIT", "MORNING"],
+      "english": "I felt dizzy and vomited this morning."
+    },
+    {
+      "id": "cp-07",
+      "signer": "S06",
+      "glosses": ["I", "MEDICINE", "ALLERGY", "YES"],
+      "english": "Yes, I have an allergy to this medicine."
+    },
+    {
+      "id": "cp-08",
+      "signer": "S05",
+      "glosses": ["I", "ALLERGY", "NO"],
+      "english": "No, I do not have any allergies."
+    },
+    {
+      "id": "cp-09",
+      "signer": "S06",
+      "glosses": ["NIGHT", "SLEEP", "DIFFICULT", "COUGH"],
+      "english": "It is difficult to sleep at night because of coughing."
+    },
+    {
+      "id": "cp-10",
+      "signer": "S05",
+      "glosses": ["BLOOD", "PRESSURE", "HIGH", "TODAY"],
+      "english": "My blood pressure is high today."
+    },
+    {
+      "id": "cp-11",
+      "signer": "S06",
+      "glosses": ["I", "HEART", "FAST", "DIZZY"],
+      "english": "My heart is beating fast and I feel dizzy."
+    },
+    {
+      "id": "cp-12",
+      "signer": "S05",
+      "glosses": ["STOMACH", "PAIN", "MILD", "TODAY"],
+      "english": "I have mild stomach pain today."
+    },
+    {
+      "id": "cp-13",
+      "signer": "S06",
+      "glosses": ["YOU", "WATER", "DRINK", "MORE"],
+      "english": "Please drink more water."
+    },
+    {
+      "id": "cp-14",
+      "signer": "S05",
+      "glosses": ["YOU", "MEDICINE", "MORNING", "NIGHT"],
+      "english": "Take this medicine in the morning and at night."
+    },
+    {
+      "id": "cp-15",
+      "signer": "S06",
+      "glosses": ["I", "MEDICINE", "NEED", "HELP"],
+      "english": "I need medicine and medical help."
+    }
+  ]
+}
