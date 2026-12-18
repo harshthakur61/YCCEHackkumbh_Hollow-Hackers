@@ -8,7 +8,7 @@ from typing import Literal
 PredictionStatus = Literal["confirmed_auto", "needs_confirmation", "unknown"]
 
 HIGH_CONFIDENCE_THRESHOLD = 0.80
-MEDIUM_CONFIDENCE_THRESHOLD = 0.55
+MEDIUM_CONFIDENCE_THRESHOLD = 0.45
 UNKNOWN_SENTENCE = "Unclear sign — please repeat"
 
 
@@ -23,8 +23,8 @@ def gate_prediction(confidence: float, reconstructed_sentence: str) -> GatedPred
     """Apply clinical safety confidence thresholds.
 
     - >= 0.80: confirmed_auto (triggers Doctor TTS)
-    - 0.55 - 0.79: needs_confirmation (yellow badge; requires Doctor/Patient confirm)
-    - < 0.55: unknown (never hallucinate or silently invent clinical details)
+    - 0.45 - 0.79: needs_confirmation (yellow badge; triggers Doctor TTS)
+    - < 0.45: unknown (never hallucinate or silently invent clinical details)
     """
     if confidence >= HIGH_CONFIDENCE_THRESHOLD and reconstructed_sentence.strip():
         return GatedPrediction(

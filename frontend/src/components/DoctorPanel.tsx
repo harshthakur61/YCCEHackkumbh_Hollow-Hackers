@@ -57,14 +57,14 @@ export function DoctorPanel({
         bg: 'rgba(234, 179, 8, 0.15)',
         border: 'rgba(234, 179, 8, 0.45)',
         color: '#facc15',
-        label: 'Needs Confirmation (0.55 - 0.79)',
+        label: 'Needs Confirmation (0.45 - 0.79)',
       };
     }
     return {
       bg: 'rgba(239, 68, 68, 0.15)',
       border: 'rgba(239, 68, 68, 0.45)',
       color: '#f87171',
-      label: 'Unknown (< 0.55)',
+      label: 'Unknown (< 0.45)',
     };
   };
 
@@ -166,7 +166,7 @@ export function DoctorPanel({
                   Glosses: [{latestPrediction.glosses.join(', ')}]
                 </div>
 
-                {latestPrediction.status === 'needs_confirmation' && !isConfirmed && (
+                {latestPrediction.confidence < 0.45 && !isConfirmed && (
                   <div style={{ display: 'flex', gap: '8px', marginTop: '4px' }}>
                     <button
                       type="button"

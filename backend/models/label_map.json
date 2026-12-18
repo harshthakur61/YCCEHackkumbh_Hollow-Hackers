@@ -3,12 +3,14 @@
     "CHEST",
     "HEAD",
     "I",
-    "PAIN"
+    "PAIN",
+    "YES"
   ],
   "label_to_id": {
     "CHEST": 0,
     "HEAD": 1,
     "I": 2,
-    "PAIN": 3
+    "PAIN": 3,
+    "YES": 4
   }
 }
