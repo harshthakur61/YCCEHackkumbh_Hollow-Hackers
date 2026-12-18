@@ -52,6 +52,7 @@ TASK_URLS = {
 
 _WORKER_LANDMARKERS: dict[str, Any] = {}
 _WORKER_INCLUDE_FACE: bool = True
+_WORKER_TS_MS: int = 0
 
 
 def ensure_mediapipe_models(include_face: bool = True) -> dict[str, Path]:
@@ -190,10 +191,11 @@ def extract_video_features(
         src_fps = 30.0
     step = max(1.0, src_fps / target_fps)
 
+    global _WORKER_TS_MS
     frames_out: list[np.ndarray] = []
     frame_idx = 0
     next_sample = 0.0
-    ts_ms = 0
+    dt_ms = int(round(1000.0 / target_fps))
 
     hand_lm = _WORKER_LANDMARKERS["hand"]
     pose_lm = _WORKER_LANDMARKERS["pose"]
@@ -209,7 +211,8 @@ def extract_video_features(
                 rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
                 mp_image = mp_lib.Image(image_format=mp_lib.ImageFormat.SRGB, data=rgb)
 
-                ts_ms += int(round(1000.0 / target_fps))
+                _WORKER_TS_MS += dt_ms
+                ts_ms = _WORKER_TS_MS
                 h_res = hand_lm.detect_for_video(mp_image, ts_ms)
                 p_res = pose_lm.detect_for_video(mp_image, ts_ms)
                 f_res = face_lm.detect_for_video(mp_image, ts_ms) if face_lm else None
