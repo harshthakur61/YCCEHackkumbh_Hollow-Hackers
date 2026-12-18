@@ -1,0 +1,148 @@
+{
+  "version": "1.0.0",
+  "gloss_vocabulary": [
+    "NO_SIGN",
+    "I",
+    "YOU",
+    "STOMACH",
+    "HEAD",
+    "CHEST",
+    "THROAT",
+    "PAIN",
+    "FEVER",
+    "COUGH",
+    "BREATH",
+    "DIFFICULT",
+    "DIZZY",
+    "VOMIT",
+    "ALLERGY",
+    "MEDICINE",
+    "MORNING",
+    "NIGHT",
+    "YESTERDAY",
+    "TODAY",
+    "TWO",
+    "THREE",
+    "DAY",
+    "SEVERE",
+    "MILD",
+    "WATER",
+    "DRINK",
+    "NO",
+    "YES",
+    "HELP",
+    "SLEEP",
+    "BLOOD",
+    "PRESSURE",
+    "HIGH",
+    "HEART",
+    "FAST"
+  ],
+  "clinical_phrases": [
+    {
+      "id": "cp-01",
+      "glosses": ["I", "STOMACH", "PAIN", "FEVER"],
+      "english": "I am experiencing stomach pain and fever.",
+      "category": "gastrointestinal",
+      "isl_video": "/isl_videos/stomach_pain_fever.mp4"
+    },
+    {
+      "id": "cp-02",
+      "glosses": ["HEAD", "PAIN", "SEVERE", "YESTERDAY"],
+      "english": "I have had severe headache since yesterday.",
+      "category": "neurological",
+      "isl_video": "/isl_videos/head_pain_severe.mp4"
+    },
+    {
+      "id": "cp-03",
+      "glosses": ["CHEST", "PAIN", "BREATH", "DIFFICULT"],
+      "english": "I have chest pain and difficulty breathing.",
+      "category": "cardiorespiratory",
+      "isl_video": "/isl_videos/chest_pain_breath.mp4"
+    },
+    {
+      "id": "cp-04",
+      "glosses": ["THROAT", "PAIN", "COUGH", "THREE", "DAY"],
+      "english": "I have had a sore throat and cough for three days.",
+      "category": "respiratory",
+      "isl_video": "/isl_videos/throat_pain_cough.mp4"
+    },
+    {
+      "id": "cp-05",
+      "glosses": ["I", "FEVER", "TWO", "DAY"],
+      "english": "I have had a fever for two days.",
+      "category": "general",
+      "isl_video": "/isl_videos/fever_two_days.mp4"
+    },
+    {
+      "id": "cp-06",
+      "glosses": ["I", "DIZZY", "VOMIT", "MORNING"],
+      "english": "I felt dizzy and vomited this morning.",
+      "category": "gastrointestinal",
+      "isl_video": "/isl_videos/dizzy_vomit.mp4"
+    },
+    {
+      "id": "cp-07",
+      "glosses": ["I", "MEDICINE", "ALLERGY", "YES"],
+      "english": "Yes, I have an allergy to this medicine.",
+      "category": "allergy",
+      "isl_video": "/isl_videos/medicine_allergy.mp4"
+    },
+    {
+      "id": "cp-08",
+      "glosses": ["I", "ALLERGY", "NO"],
+      "english": "No, I do not have any allergies.",
+      "category": "allergy",
+      "isl_video": "/isl_videos/no_allergy.mp4"
+    },
+    {
+      "id": "cp-09",
+      "glosses": ["NIGHT", "SLEEP", "DIFFICULT", "COUGH"],
+      "english": "It is difficult to sleep at night because of coughing.",
+      "category": "respiratory",
+      "isl_video": "/isl_videos/night_sleep_cough.mp4"
+    },
+    {
+      "id": "cp-10",
+      "glosses": ["BLOOD", "PRESSURE", "HIGH", "TODAY"],
+      "english": "My blood pressure is high today.",
+      "category": "cardiovascular",
+      "isl_video": "/isl_videos/bp_high_today.mp4"
+    },
+    {
+      "id": "cp-11",
+      "glosses": ["I", "HEART", "FAST", "DIZZY"],
+      "english": "My heart is beating fast and I feel dizzy.",
+      "category": "cardiovascular",
+      "isl_video": "/isl_videos/heart_fast_dizzy.mp4"
+    },
+    {
+      "id": "cp-12",
+      "glosses": ["STOMACH", "PAIN", "MILD", "TODAY"],
+      "english": "I have mild stomach pain today.",
+      "category": "gastrointestinal",
+      "isl_video": "/isl_videos/stomach_pain_mild.mp4"
+    },
+    {
+      "id": "cp-13",
+      "glosses": ["YOU", "WATER", "DRINK", "MORE"],
+      "english": "Please drink more water.",
+      "category": "doctor_instruction",
+      "isl_video": "/isl_videos/drink_more_water.mp4"
+    },
+    {
+      "id": "cp-14",
+      "glosses": ["YOU", "MEDICINE", "MORNING", "NIGHT"],
+      "english": "Take this medicine in the morning and at night.",
+      "category": "doctor_instruction",
+      "isl_video": "/isl_videos/medicine_morning_night.mp4"
+    },
+    {
+      "id": "cp-15",
+      "glosses": ["I", "MEDICINE", "NEED", "HELP"],
+      "english": "I need medicine and medical help.",
+      "category": "general",
+      "isl_video": "/isl_videos/need_medicine_help.mp4"
+    }
+  ]
+}

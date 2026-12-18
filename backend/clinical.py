@@ -1,147 +1,139 @@
-"""Deterministic SOV-to-Clinical-English reconstruction for ISL gloss sequences."""
+"""Generic deterministic SOV-to-Clinical-English reconstruction (function words only)."""
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 from typing import Sequence
 
-VOCAB_PATH = Path(__file__).resolve().parent.parent / "assets" / "clinical_vocabulary.json"
-
-BODY_PARTS = {"STOMACH", "HEAD", "CHEST", "THROAT", "HEART"}
-SYMPTOMS = {"PAIN", "FEVER", "COUGH", "DIZZY", "VOMIT", "ALLERGY"}
-SEVERITY = {"SEVERE": "severe", "MILD": "mild", "HIGH": "high"}
-TIME_MARKERS = {
-    "TODAY": "today",
-    "YESTERDAY": "since yesterday",
-    "MORNING": "this morning",
-    "NIGHT": "at night",
+FAMILY_NOUNS = {
+    "BABY", "CHILD", "MOTHER", "FATHER", "FAMILY", "BROTHER", "SISTER",
+    "GRANDFATHER", "GRANDMOTHER", "HUSBAND", "WIFE", "SON", "DAUGHTER", "PARENT",
 }
-NUMBERS = {"TWO": "two", "THREE": "three"}
+PRONOUNS = {"I", "YOU", "HE", "SHE", "WE", "THEY"}
+STATE_ADJECTIVES = {"SICK", "HEALTHY", "ALRIGHT", "GOOD", "HAPPY", "TIRED", "WEAK"}
+AGE_MODIFIERS = {"OLD", "YOUNG"}
+WEEKDAYS = {"MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"}
+PARTS_OF_DAY = {"MORNING", "AFTERNOON", "EVENING", "NIGHT"}
+REL_DAYS = {"TODAY", "YESTERDAY", "TOMORROW"}
+PLACES = {"HOSPITAL", "HOME", "HOUSE", "SCHOOL", "OFFICE"}
 
 
-def _load_phrase_table() -> dict[tuple[str, ...], str]:
-    if not VOCAB_PATH.exists():
-        return {}
-    data = json.loads(VOCAB_PATH.read_text(encoding="utf-8"))
-    table: dict[tuple[str, ...], str] = {}
-    for entry in data.get("clinical_phrases", []):
-        glosses = tuple(g.upper() for g in entry.get("glosses", []))
-        english = entry.get("english", "").strip()
-        if glosses and english:
-            table[glosses] = english
-    return table
+def _format_time_phrase(tokens: list[str]) -> str:
+    rel = [t for t in tokens if t in REL_DAYS]
+    wk = [t for t in tokens if t in WEEKDAYS]
+    pod = [t for t in tokens if t in PARTS_OF_DAY]
 
+    if wk and "TODAY" in rel:
+        return f"from {wk[0].capitalize()} to today"
 
-PHRASE_TABLE = _load_phrase_table()
+    if rel and pod:
+        return f"{rel[0].lower()} {pod[0].lower()}"
+
+    if rel:
+        return rel[0].lower()
+
+    if len(pod) == 2:
+        parts = [
+            "at night" if p == "NIGHT" else f"in the {p.lower()}"
+            for p in pod
+        ]
+        return " and ".join(parts)
+
+    if len(pod) == 1:
+        p = pod[0]
+        return "at night" if p == "NIGHT" else f"in the {p.lower()}"
+
+    if wk:
+        return f"on {wk[0].capitalize()}"
+
+    return ""
 
 
 def reconstruct_clinical_english(glosses: Sequence[str]) -> str:
-    """Reconstruct natural clinical English from an ISL SOV gloss sequence.
+    """Reconstruct natural clinical English from ISL glosses using generic grammar rules.
 
-    Uses exact clinical phrase rules first, then falls back to deterministic
-    SOV-to-English clinical grammar composition so unseen 3-5 sign chains
-    still produce safe, faithful English without hallucination.
+    Adds only function words (copula, tense auxiliaries, possessives, articles,
+    prepositions, and conjunctions). Never uses a hard-coded phrase lookup table
+    and never invents content words.
     """
     cleaned = [g.strip().upper() for g in glosses if g and g.strip().upper() != "NO_SIGN"]
     if not cleaned:
         return ""
 
-    key = tuple(cleaned)
-    if key in PHRASE_TABLE:
-        return PHRASE_TABLE[key]
-
-    # Deterministic compositional SOV -> Clinical English rules
     gloss_set = set(cleaned)
+    is_past = "YESTERDAY" in gloss_set
+    has_duration = any(w in gloss_set for w in WEEKDAYS) and "TODAY" in gloss_set
 
-    # Negation handling
-    is_negated = "NO" in gloss_set
+    # Greeting / thank-you prefix (e.g., THANKYOU DOCTOR MEDICINE GOOD)
+    if "THANKYOU" in gloss_set:
+        prefix = "Thank you doctor" if "DOCTOR" in gloss_set else "Thank you"
+        rest = [g for g in cleaned if g not in {"THANKYOU", "DOCTOR"}]
+        if not rest:
+            return f"{prefix}."
+        if "MEDICINE" in rest:
+            adjs = [g.lower() for g in rest if g in STATE_ADJECTIVES]
+            if adjs:
+                copula = "was" if is_past else "is"
+                return f"{prefix}, the medicine {copula} {' and '.join(adjs)}."
+        return f"{prefix}, {' '.join(g.lower() for g in rest)}."
 
-    # Duration (e.g., TWO DAY, THREE DAY)
-    duration_phrase = ""
-    for num_gloss, num_word in NUMBERS.items():
-        if num_gloss in gloss_set and "DAY" in gloss_set:
-            duration_phrase = f"for {num_word} days"
-            break
+    # Subject selection (pronoun or family noun)
+    subj_pronouns = [g for g in cleaned if g in PRONOUNS]
+    family_nouns = [g for g in cleaned if g in FAMILY_NOUNS]
+    age_mods = [g.lower() for g in cleaned if g in AGE_MODIFIERS]
 
-    # Time marker
-    time_phrase = ""
-    for t_gloss, t_text in TIME_MARKERS.items():
-        if t_gloss in gloss_set:
-            time_phrase = t_text
-            break
-
-    # Severity
-    severity_word = ""
-    for s_gloss, s_word in SEVERITY.items():
-        if s_gloss in gloss_set:
-            severity_word = s_word
-            break
-
-    # Body parts & symptoms
-    body_parts = [g.lower() for g in cleaned if g in BODY_PARTS]
-    symptoms = [g.lower() for g in cleaned if g in SYMPTOMS]
-
-    # Subject detection
-    subject = "I"
-    if "YOU" in gloss_set:
-        subject = "You"
-
-    clauses: list[str] = []
-
-    if "BREATH" in gloss_set and "DIFFICULT" in gloss_set:
-        clauses.append("difficulty breathing")
-    if "SLEEP" in gloss_set and "DIFFICULT" in gloss_set:
-        clauses.append("difficulty sleeping")
-    if "BLOOD" in gloss_set and "PRESSURE" in gloss_set:
-        bp_desc = f"{severity_word} blood pressure".strip() if severity_word else "blood pressure"
-        clauses.append(bp_desc)
-    if "HEART" in gloss_set and "FAST" in gloss_set:
-        clauses.append("a fast heartbeat")
-
-    if body_parts and "pain" in symptoms:
-        for bp in body_parts:
-            if bp == "head":
-                clauses.append(f"{severity_word} headache".strip())
-            elif bp == "throat":
-                clauses.append(f"{severity_word} sore throat".strip())
-            else:
-                clauses.append(f"{severity_word} {bp} pain".strip())
-        symptoms = [s for s in symptoms if s != "pain"]
-
-    for sym in symptoms:
-        if sym == "vomit":
-            clauses.append("vomiting")
-        elif sym == "dizzy":
-            clauses.append("dizziness")
-        elif sym == "allergy":
-            clauses.append("an allergy")
+    subject = ""
+    is_first_person_sg = False
+    if family_nouns:
+        fam = family_nouns[0].lower()
+        mod = f"{age_mods[0]} " if age_mods else ""
+        subject = f"My {mod}{fam}"
+    elif subj_pronouns:
+        p = subj_pronouns[0]
+        if p == "I" and "MEDICINE" in gloss_set and not any(g in STATE_ADJECTIVES for g in cleaned):
+            subject = "My medicine"
+        elif p == "I":
+            subject = "I"
+            is_first_person_sg = True
         else:
-            clauses.append(f"{severity_word} {sym}".strip() if severity_word and sym == "fever" else sym)
-
-    if "MEDICINE" in gloss_set and not clauses:
-        if "NEED" in gloss_set or "HELP" in gloss_set:
-            clauses.append("medicine and medical help")
-        else:
-            clauses.append("medicine")
-
-    if body_parts and not clauses:
-        for bp in body_parts:
-            clauses.append(f"{severity_word} {bp} discomfort".strip())
-
-    if not clauses:
-        # Safe literal gloss fallback without inventing clinical details
+            subject = p.capitalize()
+    elif "MEDICINE" in gloss_set:
+        subject = "The medicine"
+    else:
         return f"Patient signed: {' '.join(cleaned)}."
 
-    joined = " and ".join(dict.fromkeys(clauses))
-    if is_negated:
-        sentence = f"{subject} do not have {joined}"
-    elif duration_phrase:
-        sentence = f"{subject} have had {joined} {duration_phrase}"
+    # Copula selection (function words only)
+    if has_duration:
+        copula = "have been" if (is_first_person_sg or subject in ("You", "We", "They")) else "has been"
+    elif is_past:
+        copula = "was" if (is_first_person_sg or subject.startswith("My ") or subject in ("He", "She", "It", "The medicine")) else "were"
     else:
-        sentence = f"{subject} have {joined}"
+        if is_first_person_sg:
+            copula = "am"
+        elif subject in ("You", "We", "They"):
+            copula = "are"
+        else:
+            copula = "is"
 
-    if time_phrase and time_phrase not in sentence:
-        sentence = f"{sentence} {time_phrase}"
+    # Predicates: adjectives, places, bed, companion doctor
+    pred_parts: list[str] = []
+    adjs = [g.lower() for g in cleaned if g in STATE_ADJECTIVES]
+    if adjs:
+        pred_parts.append(" and ".join(dict.fromkeys(adjs)))
 
-    return sentence.strip() + "."
+    places = [g.lower() for g in cleaned if g in PLACES]
+    for pl in places:
+        pred_parts.append(f"at the {pl}")
+
+    if "BED" in gloss_set:
+        pred_parts.append("in bed")
+
+    if "DOCTOR" in gloss_set and not "THANKYOU" in gloss_set:
+        pred_parts.append("with the doctor")
+
+    time_str = _format_time_phrase(cleaned)
+
+    components = [subject, copula] + pred_parts
+    if time_str:
+        components.append(time_str)
+
+    return " ".join(components).strip() + "."

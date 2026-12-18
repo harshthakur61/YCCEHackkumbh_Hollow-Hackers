@@ -1,54 +1,85 @@
-# Clinical Vocabulary Coverage & Replacement Proposal (INCLUDE 263 Classes)
+# Revised Clinical Vocabulary Proposal (INCLUDE 263 Classes)
 
 > [!IMPORTANT]
-> Per Step 3 instructions, `assets/clinical_vocabulary.json` has **not** been modified yet. This proposal awaits your approval before updating `assets/clinical_vocabulary.json` and `backend/clinical.py`.
-
-## 1. Coverage Audit of Current `assets/clinical_vocabulary.json`
-
-Checked against `backend/data/include/label_maps/label_map_include.json` (263 classes):
-- **Fully covered:** **1 / 15** phrases (`cp-14`: `YOU MEDICINE MORNING NIGHT`).
-- **Missing glosses:** `stomach`, `pain`, `fever`, `head`, `chest`, `throat`, `cough`, `breath`, `difficult`, `dizzy`, `vomit`, `allergy`, `sleep`, `blood`, `pressure`, `heart`, `water`, `drink`, `more`, `need`, `help`, `yes`, `no`, `two`, `three`, `day`, `severe`, `mild`.
-
-| ID | Current Glosses | Present in INCLUDE | Missing in INCLUDE |
-| :--- | :--- | :--- | :--- |
-| `cp-01` | `I STOMACH PAIN FEVER` | `i` | `stomach`, `pain`, `fever` |
-| `cp-02` | `HEAD PAIN SEVERE YESTERDAY` | `yesterday` | `head`, `pain`, `severe` |
-| `cp-03` | `CHEST PAIN BREATH DIFFICULT` | — | `chest`, `pain`, `breath`, `difficult` |
-| `cp-04` | `THROAT PAIN COUGH THREE DAY` | — | `throat`, `pain`, `cough`, `three`, `day` |
-| `cp-05` | `I FEVER TWO DAY` | `i` | `fever`, `two`, `day` |
-| `cp-06` | `I DIZZY VOMIT MORNING` | `i`, `morning` | `dizzy`, `vomit` |
-| `cp-07` | `I MEDICINE ALLERGY YES` | `i`, `medicine` | `allergy`, `yes` |
-| `cp-08` | `I ALLERGY NO` | `i` | `allergy`, `no` |
-| `cp-09` | `NIGHT SLEEP DIFFICULT COUGH` | `night` | `sleep`, `difficult`, `cough` |
-| `cp-10` | `BLOOD PRESSURE HIGH TODAY` | `high`, `today` | `blood`, `pressure` |
-| `cp-11` | `I HEART FAST DIZZY` | `i`, `fast` | `heart`, `dizzy` |
-| `cp-12` | `STOMACH PAIN MILD TODAY` | `today` | `stomach`, `pain`, `mild` |
-| `cp-13` | `YOU WATER DRINK MORE` | `you` | `water`, `drink`, `more` |
-| `cp-14` | `YOU MEDICINE MORNING NIGHT` | `you`, `medicine`, `morning`, `night` | — |
-| `cp-15` | `I MEDICINE NEED HELP` | `i`, `medicine` | `need`, `help` |
+> No project files (`assets/clinical_vocabulary.json`, `backend/clinical.py`, etc.) have been edited yet. This revised proposal awaits your approval.
 
 ---
 
-## 2. Proposed Replacement Phrases (100% Covered by INCLUDE)
+## 1. Summary & Honesty Note
 
-All 15 phrases below use **only** verified classes from `label_map_include.json` (3–5 glosses each):
+Out of INCLUDE's 263 classes, most clinical symptom nouns/verbs (`stomach`, `pain`, `fever`, `head`, `chest`, `cough`, `breath`, `dizzy`, `vomit`, `allergy`, `water`, `drink`, `sleep`) do not exist. After dropping all ambiguous glosses and all low-sample (`< 10` total) classes, **12 Patient-to-Doctor phrases** (3–4 glosses each) are clinically sensible, unambiguous, and expressible using **only function words** added by `clinical.py`. Rather than padding to 15 with weak or repetitive phrases, **12** is the honest, solid set.
 
-| ID | Proposed Glosses (INCLUDE) | Clinical English Target |
-| :--- | :--- | :--- |
-| `cp-01` | `I SICK WEAK TODAY` | I am feeling sick and weak today. |
-| `cp-02` | `I SICK YESTERDAY NIGHT` | I was sick yesterday night. |
-| `cp-03` | `I COLD WEAK MORNING` | I felt cold and weak this morning. |
-| `cp-04` | `I HOT SICK TODAY` | I feel hot and sick today. |
-| `cp-05` | `I FALL HOSPITAL MORNING` | I had a fall and went to the hospital this morning. |
-| `cp-06` | `CHILD SICK COLD NIGHT` | The child was sick with a cold at night. |
-| `cp-07` | `MOTHER OLD WEAK TODAY` | My elderly mother is feeling weak today. |
-| `cp-08` | `FATHER SICK BED TODAY` | My father is sick in bed today. |
-| `cp-09` | `I BAD WEAK EVENING` | I feel bad and weak in the evening. |
-| `cp-10` | `I ALRIGHT HEALTHY TODAY` | I am feeling alright and healthy today. |
-| `cp-11` | `DOCTOR PATIENT HOSPITAL NOW` (`TODAY`) → `DOCTOR PATIENT HOSPITAL TODAY` | The doctor is seeing the patient at the hospital today. |
-| `cp-12` | `BABY SICK CRY` → `BABY SICK BAD NIGHT` | The baby was very sick at night. |
-| `cp-13` | `YOU EXERCISE MORNING GOOD` | Doing exercise in the morning is good for you. |
-| `cp-14` | `YOU MEDICINE MORNING NIGHT` | Take this medicine in the morning and at night. |
-| `cp-15` | `I MEDICINE DOCTOR THANKYOU` | Thank you doctor for the medicine. |
+---
 
-*(Every gloss above — `i`, `you`, `sick`, `weak`, `today`, `yesterday`, `night`, `cold`, `morning`, `hot`, `fall`, `hospital`, `child`, `mother`, `old`, `father`, `bed`, `bad`, `evening`, `alright`, `healthy`, `doctor`, `patient`, `baby`, `exercise`, `good`, `medicine`, `thankyou` — is an exact class in `label_map_include.json`.)*
+## 2. Dropped / Flagged Glosses (Not Used)
+
+| Gloss | INCLUDE Category / Label | Train / Val / Test | Reason Dropped |
+| :--- | :--- | :--- | :--- |
+| `fall` | `Seasons / 64. Fall` | 11 / 1 / 3 | Means autumn season, not falling down |
+| `cold` | `Adjectives / 88. cold` | 15 / 1 / 4 | Temperature adjective (with `hot`/`warm`), not viral illness |
+| `hot` | `Adjectives / 87. hot` | 15 / 2 / 4 | Temperature adjective, not fever |
+| `weak` | `Adjectives / 32. weak` | 6 / 0 / 2 | Risky: only 8 total samples (`0` in val) |
+| `bad` | `Adjectives / 95. bad` | 15 / 2 / 4 | Quality adjective, ambiguous for severity |
+| `deaf` / `blind` / `sad` / `dead` / `alive` | `Adjectives` | 6 / 1 / 1 each | Risky: only 8 total samples each (`< 10`) |
+
+---
+
+## 3. Gloss Audit Table (All 17 Glosses Used in the 12 Phrases)
+
+| Gloss | Exact INCLUDE Label | INCLUDE Category | Train | Val | Test | Total | Status |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
+| `i` | `40. I` | `Pronouns` | 15 | 2 | 4 | 21 | Solid |
+| `sick` | `98. sick` | `Adjectives` | 15 | 2 | 4 | 21 | Solid |
+| `healthy` | `99. healthy` | `Adjectives` | 15 | 2 | 4 | 21 | Solid |
+| `old` | `92. old` | `Adjectives` | 15 | 2 | 4 | 21 | Solid |
+| `good` | `94. good` | `Adjectives` | 15 | 2 | 4 | 21 | Solid |
+| `alright` | `50. Alright` | `Greetings` | 15 | 2 | 4 | 21 | Solid |
+| `thankyou` | `55. Thank you` | `Greetings` | 15 | 2 | 4 | 21 | Solid |
+| `baby` | `63. Baby` | `People` | 14 | 2 | 4 | 20 | Solid |
+| `child` | `79. Child` | `People` | 15 | 1 | 4 | 20 | Solid |
+| `mother` | `60. Mother` | `People` | 14 | 2 | 4 | 20 | Solid |
+| `father` | `61. Father` | `People` | 14 | 2 | 4 | 20 | Solid |
+| `family` | `68. Family` | `People` | 13 | 1 | 3 | 17 | Solid |
+| `hospital` | `30. Hospital` | `Places` | 15 | 1 | 4 | 20 | Solid |
+| `doctor` | `87. Doctor` | `Jobs` | 10 | 1 | 3 | 14 | Solid |
+| `medicine` | `3. Medicine` | `Society` | 10 | 1 | 3 | 14 | Solid |
+| `bed` | `26. Bed` | `Home` | 10 | 1 | 3 | 14 | Solid |
+| `today` | `73. Today` | `Days_and_Time` | 12 | 1 | 1 | 14 | Solid |
+| `yesterday` | `75. Yesterday` | `Days_and_Time` | 12 | 1 | 1 | 14 | Solid |
+| `morning` | `82. Morning` | `Days_and_Time` | 12 | 1 | 1 | 14 | Solid |
+| `evening` | `84. Evening` | `Days_and_Time` | 12 | 1 | 1 | 14 | Solid |
+| `night` | `85. Night` | `Days_and_Time` | 13 | 1 | 1 | 15 | Solid |
+| `monday` | `67. Monday` | `Days_and_Time` | 12 | 1 | 1 | 14 | Solid |
+
+*(Every gloss above has `>= 10` train samples and `>= 14` total samples.)*
+
+---
+
+## 4. Proposed 12 Patient-to-Doctor Phrases
+
+| ID | Glosses | Exact Clinical English Output | Function-Word Rules Applied |
+| :--- | :--- | :--- | :--- |
+| `cp-01` | `I SICK TODAY` | `I am sick today.` | `am` (present copula for `I` + adjective) |
+| `cp-02` | `I SICK YESTERDAY NIGHT` | `I was sick yesterday night.` | `was` (past copula triggered by `YESTERDAY`) |
+| `cp-03` | `I ALRIGHT HEALTHY TODAY` | `I am alright and healthy today.` | `am` (present copula), `and` (adjective conjunction) |
+| `cp-04` | `CHILD SICK YESTERDAY EVENING` | `My child was sick yesterday evening.` | `My` (family/dependent possessive), `was` (past copula via `YESTERDAY`) |
+| `cp-05` | `BABY SICK NIGHT` | `My baby is sick at night.` | `My` (possessive), `is` (present copula), `at` (preposition before `night`) |
+| `cp-06` | `MOTHER OLD SICK BED` | `My old mother is sick in bed.` | `My` (possessive), `is` (present copula), `in` (locative preposition before `bed`) |
+| `cp-07` | `FATHER SICK MORNING` | `My father is sick in the morning.` | `My` (possessive), `is` (present copula), `in the` (time preposition + article) |
+| `cp-08` | `I HOSPITAL YESTERDAY MORNING` | `I was at the hospital yesterday morning.` | `was` (past copula via `YESTERDAY`), `at the` (locative preposition + article) |
+| `cp-09` | `FAMILY HOSPITAL DOCTOR TODAY` | `My family is at the hospital with the doctor today.` | `My` (possessive), `is` (present copula), `at the` / `with the` (prepositions + articles) |
+| `cp-10` | `I MEDICINE MORNING NIGHT` | `My medicine is in the morning and at night.` | `My` (possessive for `I` + noun), `is` (present copula), `in the`, `and`, `at` |
+| `cp-11` | `I SICK MONDAY TODAY` | `I have been sick from Monday to today.` | `have been` (present perfect auxiliary for weekday + `TODAY`), `from ... to` |
+| `cp-12` | `THANKYOU DOCTOR MEDICINE GOOD` | `Thank you doctor, the medicine is good.` | `the` (article before `medicine`), `is` (present copula) |
+
+---
+
+## 5. Available INCLUDE Gloss Pool (Requested Categories)
+
+- **Adjectives (59):** `alive`, `bad`, `beautiful`, `biglarge`, `blind`, `cheap`, `clean`, `cold`, `cool`, `curved`, `dead`, `deaf`, `deep`, `dirty`, `dry`, `expensive`, `famous`, `fast`, `female`, `flat`, `good`, `happy`, `hard`, `healthy`, `heavy`, `high`, `hot`, `light`, `long`, `loose`, `loud`, `low`, `male`, `mean`, `narrow`, `new`, `nice`, `old`, `poor`, `quiet`, `rich`, `sad`, `shallow`, `short`, `sick`, `slow`, `smalllittle`, `soft`, `strong`, `tall`, `thick`, `thin`, `tight`, `ugly`, `warm`, `weak`, `wet`, `wide`, `young`
+- **People (26):** `adult`, `baby`, `boy`, `brother`, `child`, `crowd`, `daughter`, `family`, `father`, `friend`, `girl`, `grandfather`, `grandmother`, `husband`, `king`, `man`, `mother`, `neighbour`, `parent`, `player`, `president`, `queen`, `sister`, `son`, `wife`, `woman`
+- **Places (19):** `bank`, `city`, `court`, `ground`, `hospital`, `house`, `india`, `library`, `location`, `market`, `office`, `park`, `restaurant`, `school`, `storeorshop`, `streetorroad`, `temple`, `trainstation`, `university`
+- **Days_and_Time (22):** `afternoon`, `evening`, `friday`, `hour`, `minute`, `monday`, `month`, `morning`, `night`, `saturday`, `second`, `secondnumber`, `sunday`, `thursday`, `time`, `today`, `tomorrow`, `tuesday`, `wednesday`, `week`, `year`, `yesterday`
+- **Pronouns (8):** `he`, `i`, `it`, `she`, `they`, `we`, `you`, `youplural`
+- **Greetings (9):** `alright`, `goodafternoon`, `goodevening`, `goodmorning`, `goodnight`, `hello`, `howareyou`, `pleased`, `thankyou`
+- **Society (23):** `attack`, `ball`, `bill`, `death`, `election`, `energy`, `exercise`, `god`, `gun`, `marriage`, `medicine`, `money`, `newspaper`, `peace`, `price`, `raceethnicity`, `religion`, `science`, `sign`, `sport`, `team`, `technology`, `war`

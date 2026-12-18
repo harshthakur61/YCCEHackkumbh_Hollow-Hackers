@@ -35,21 +35,28 @@ LABEL_MAP_FILES = [
 ]
 
 
-def curl_download(url: str, dest: Path, resume: bool = True) -> None:
+def curl_download(url: str, dest: Path, resume: bool = True, max_attempts: int = 12) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    cmd = ["curl", "-fsSL", "--retry", "5", "--retry-delay", "3"]
-    if resume:
-        cmd.extend(["-C", "-"])
-    cmd.extend(["-o", str(dest), url])
-    res = subprocess.run(cmd)
-    if res.returncode == 60:
-        # Fallback if local curl CA bundle rejects Zenodo/intermediate chain
-        cmd_k = ["curl", "-fsSLk", "--retry", "5", "--retry-delay", "3"]
+    for attempt in range(1, max_attempts + 1):
+        cmd = ["curl", "-fsSL", "--retry", "5", "--retry-delay", "3", "--http1.1"]
         if resume:
-            cmd_k.extend(["-C", "-"])
-        cmd_k.extend(["-o", str(dest), url])
-        subprocess.run(cmd_k, check=True)
-    elif res.returncode != 0:
+            cmd.extend(["-C", "-"])
+        cmd.extend(["-o", str(dest), url])
+        res = subprocess.run(cmd)
+        if res.returncode == 0:
+            return
+        if res.returncode == 60:
+            cmd_k = ["curl", "-fsSLk", "--retry", "5", "--retry-delay", "3", "--http1.1"]
+            if resume:
+                cmd_k.extend(["-C", "-"])
+            cmd_k.extend(["-o", str(dest), url])
+            res_k = subprocess.run(cmd_k)
+            if res_k.returncode == 0:
+                return
+            res = res_k
+        if res.returncode in (18, 28, 35, 52, 56) and attempt < max_attempts:
+            print(f"  [retry {attempt}/{max_attempts}] curl exited {res.returncode}, resuming...", flush=True)
+            continue
         raise subprocess.CalledProcessError(res.returncode, cmd)
 
 
