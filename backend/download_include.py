@@ -35,27 +35,45 @@ LABEL_MAP_FILES = [
 ]
 
 
-def curl_download(url: str, dest: Path, resume: bool = True, max_attempts: int = 12) -> None:
+def curl_download(
+    url: str,
+    dest: Path,
+    resume: bool = True,
+    expected_size: int = 0,
+    max_attempts: int = 8,
+) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
     for attempt in range(1, max_attempts + 1):
-        cmd = ["curl", "-fsSL", "--retry", "5", "--retry-delay", "3", "--http1.1"]
-        if resume:
+        if dest.exists() and expected_size > 0 and dest.stat().st_size >= expected_size:
+            dest.unlink()
+
+        use_resume = resume and dest.exists() and dest.stat().st_size > 0
+        cmd = ["curl", "-fsSL", "--retry", "3", "--retry-delay", "3", "--http1.1"]
+        if use_resume:
             cmd.extend(["-C", "-"])
         cmd.extend(["-o", str(dest), url])
         res = subprocess.run(cmd)
-        if res.returncode == 0:
-            return
         if res.returncode == 60:
-            cmd_k = ["curl", "-fsSLk", "--retry", "5", "--retry-delay", "3", "--http1.1"]
-            if resume:
+            cmd_k = ["curl", "-fsSLk", "--retry", "3", "--retry-delay", "3", "--http1.1"]
+            if use_resume:
                 cmd_k.extend(["-C", "-"])
             cmd_k.extend(["-o", str(dest), url])
-            res_k = subprocess.run(cmd_k)
-            if res_k.returncode == 0:
-                return
-            res = res_k
-        if res.returncode in (18, 28, 35, 52, 56) and attempt < max_attempts:
-            print(f"  [retry {attempt}/{max_attempts}] curl exited {res.returncode}, resuming...", flush=True)
+            res = subprocess.run(cmd_k)
+
+        if res.returncode == 0:
+            if expected_size > 0 and dest.stat().st_size != expected_size:
+                print(
+                    f"  [size mismatch] got {dest.stat().st_size} vs expected {expected_size}, restarting fresh...",
+                    flush=True,
+                )
+                dest.unlink(missing_ok=True)
+                continue
+            return
+
+        if res.returncode in (18, 28, 33, 35, 52, 56) and attempt < max_attempts:
+            print(f"  [retry {attempt}/{max_attempts}] curl exited {res.returncode}, retrying...", flush=True)
+            if res.returncode == 33:  # HTTP server doesn't support byte ranges
+                dest.unlink(missing_ok=True)
             continue
         raise subprocess.CalledProcessError(res.returncode, cmd)
 
@@ -148,17 +166,25 @@ def main() -> None:
             f"[{idx}/{len(zip_entries)}] Downloading {key} ({size_bytes / (1024**3):.2f} GB)...",
             flush=True,
         )
-        curl_download(url, zip_path, resume=True)
+        curl_download(url, zip_path, resume=True, expected_size=size_bytes)
 
         if expected_md5:
             actual_md5 = compute_md5(zip_path)
             if actual_md5 != expected_md5:
                 print(
-                    f"[ERROR] MD5 mismatch for {key}: expected {expected_md5}, got {actual_md5}",
-                    file=sys.stderr,
+                    f"  [WARN] MD5 mismatch for {key} ({actual_md5} != {expected_md5}), re-downloading fresh once...",
                     flush=True,
                 )
-                sys.exit(2)
+                zip_path.unlink(missing_ok=True)
+                curl_download(url, zip_path, resume=False, expected_size=size_bytes)
+                actual_md5 = compute_md5(zip_path)
+                if actual_md5 != expected_md5:
+                    print(
+                        f"[ERROR] MD5 mismatch for {key}: expected {expected_md5}, got {actual_md5}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    sys.exit(2)
             print(f"  MD5 verified: {actual_md5}", flush=True)
 
         print(f"  Extracting {key} -> {INCLUDE_DIR}...", flush=True)
