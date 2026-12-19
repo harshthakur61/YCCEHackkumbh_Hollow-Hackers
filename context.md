@@ -21,6 +21,7 @@
 | 9 | Sentence grammar | `backend/clinical.py` | Grammatical English from glosses (greetings, implied subject, copula/age agreement) — raw `"Patient signed: …"` fallback eliminated |
 | 10 | Recognition scope | `backend/recognition.py`, `backend/config.py`, `backend/inference_ws.py` | Inference allowlist — only locally-recorded + core clinical signs can be emitted |
 | 11 | New sign | `backend/data/clinical/HELLO/`, `backend/models/*` | Added `HELLO` recordings; retrained to **34** classes; wired allowlist + sentence |
+| 12 | Removed sign | `backend/data/clinical/YES/`, `backend/recognition.py`, `backend/clinical.py`, `frontend/src/pages/Record.tsx` | Removed `YES` recordings; retrained to **33** classes; dropped from allowlist/targets/sentence map |
 
 ---
 
@@ -211,8 +212,8 @@ with an **inference-time probability mask** (no retraining — the 33-class chec
 untouched).
 
 - `backend/recognition.py`:
-  - New `RECORDED_SIGNS` (`CHEST, COLD, FAMILY, FRIEND, HAPPY, HEAD, HOWAREYOU, I, PAIN,
-    SICK, STOMACH, TODAY, YES, YOU`) and `RECOGNITION_ALLOWLIST = RECORDED_SIGNS ∪ ISL_TARGET_SIGNS`.
+  - New `RECORDED_SIGNS` (`CHEST, COLD, FAMILY, FRIEND, HAPPY, HEAD, HELLO, HOWAREYOU, I,
+    PAIN, SICK, STOMACH, TODAY, YOU`) and `RECOGNITION_ALLOWLIST = RECORDED_SIGNS ∪ ISL_TARGET_SIGNS`.
   - `ContinuousISLRecognizer` gains an `allowed_glosses` parameter (defaults to the allowlist
     when the toggle is on) and builds a 0/1 `_allowed_mask` over the vocab.
   - In `infer_window()`, `probs` is multiplied by the mask **before** smoothing/argmax, so the
@@ -223,10 +224,11 @@ untouched).
 - `backend/inference_ws.py`: `/api/isl_status` now reports `allowlist_active` and
   `allowed_signs`.
 
-**Effective allowlist** (intersected with the 34-class checkpoint): 15 recorded signs
-(incl. `HELLO`) + `DOCTOR`, `MEDICINE`, `THANKYOU` = **18** emittable signs (+ `NO_SIGN`).
+**Effective allowlist** (intersected with the 33-class checkpoint): 14 recorded signs
+(incl. `HELLO`) + `DOCTOR`, `MEDICINE`, `THANKYOU` = **17** emittable signs (+ `NO_SIGN`).
 Note `NO`, `HELP`, `WATER`, `FOOD`, `FEVER` are not in the trained checkpoint, so they cannot
-be recognised (the allowlist lists them but the model has no such class).
+be recognised (the allowlist lists them but the model has no such class). `YES` was removed
+from the allowlist and the model entirely (see §4.2).
 
 Blocked classes (15): `ALRIGHT, BABY, BED, CHILD, EVENING, FATHER, GOOD, HEALTHY, HOSPITAL,
 MONDAY, MORNING, MOTHER, NIGHT, OLD, YESTERDAY`.
@@ -310,6 +312,38 @@ backend/.venv/bin/python backend/train_isl_custom.py --data-dir backend/data/cli
 **Verification:** 8/9 of the recorded `HELLO` clips are classified as `HELLO`; the class is in
 the live model vocab and passes the allowlist.
 
+### 4.2 `YES` sign removed (retrain 2026-12-19)
+
+At the user's request, the `YES` sign was removed so the model neither recognises nor speaks
+it. `YES` was a user-only class (INCLUDE has no `YES`), so deleting the recordings drops it
+entirely.
+
+Changes:
+
+- Deleted `backend/data/clinical/YES/*.npy` (4 clips).
+- Removed `YES` from `RECORDED_SIGNS` and `ISL_TARGET_SIGNS` in `backend/recognition.py`.
+- Removed `"YES": "Yes."` from `BASIC_ISL_SENTENCES` in `backend/clinical.py`.
+- Removed `'YES'` from `ISL_TARGET_LABELS` in `frontend/src/pages/Record.tsx` (recording UI).
+- Updated `backend/test_isl_pipeline.py` (basic-sign map now 10 signs).
+
+**Exact command:**
+
+```bash
+backend/.venv/bin/python backend/train_isl_custom.py --data-dir backend/data/clinical --epochs 120
+```
+
+**Actual results:**
+
+- Classes: **33** (down from 34; `YES` gone)
+- Train / val: 797 / 105
+- **Held-out Top-1 = 95.24% | Top-3 = 96.19% | mean top-1 conf = 0.983** (PROVISIONAL)
+- Backups: `backend/models/isl_custom_gru.pt.bak_20261219_071727`,
+  `backend/models/label_map_custom.json.bak_20261219_071727`
+
+**Verification:** `YES` is absent from the live vocab, the allowlist, and the label map;
+`CLINICAL_GRAMMAR_AND_VOCAB_TESTS_OK`, `ISL_PIPELINE_TESTS_OK`, and
+`STREAMING_RECOGNIZER_UNIT_TESTS_OK` all pass with `vocab=33`.
+
 ---
 
 ## 5. Verification Performed
@@ -318,12 +352,13 @@ the live model vocab and passes the allowlist.
 |---|---|---|
 | Clinical grammar | `backend/.venv/bin/python backend/test_clinical.py` | `CLINICAL_GRAMMAR_AND_VOCAB_TESTS_OK` (12/12 + NMM fusion) |
 | Streaming logic | `backend/.venv/bin/python backend/test_streaming.py` | `STREAMING_RECOGNIZER_UNIT_TESTS_OK` |
-| Full pipeline | `backend/.venv/bin/python backend/test_isl_pipeline.py` | `ISL_PIPELINE_TESTS_OK` (vocab=34) |
+| Full pipeline | `backend/.venv/bin/python backend/test_isl_pipeline.py` | `ISL_PIPELINE_TESTS_OK` (vocab=33) |
 | Grammar coverage | 33 glosses + combos diagnostic | 0 raw `"Patient signed: …"` fallbacks |
-| Allowlist scope | 200 random windows → blocked-class leak check | 0 leaks; 18 emittable signs |
+| Allowlist scope | 200 random windows → blocked-class leak check | 0 leaks; 17 emittable signs |
 | HELLO sign | 9 recorded `HELLO` clips through the model | 8/9 classified as `HELLO` |
+| YES removal | vocab / allowlist / label-map check | `YES` absent everywhere; `vocab=33` |
 | TypeScript build | `cd frontend && npx tsc --noEmit` | clean (exit 0) |
-| Live model status | `GET /api/isl_status` | `model=custom_isl, vocab_size=34` |
+| Live model status | `GET /api/isl_status` | `model=custom_isl, vocab_size=33` |
 
 Note: `test_nmm_ws.py` fails at baseline (TimeoutError waiting for the `nmm_calibration`
 ack) — pre-existing and unrelated to these changes.

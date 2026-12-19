@@ -62,7 +62,6 @@ const FALLBACK_LABELS = ['NO_SIGN', 'I', 'SICK', 'TODAY', 'YESTERDAY', 'HOSPITAL
 
 // Basic ISL signs the bundled checkpoints do NOT cover; recorded as 144-d clips.
 const ISL_TARGET_LABELS = [
-  'YES',
   'NO',
   'HELP',
   'PAIN',

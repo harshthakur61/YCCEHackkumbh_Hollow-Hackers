@@ -40,7 +40,6 @@ VOCAB_PATH = Path(__file__).resolve().parent.parent / "assets" / "clinical_vocab
 CUSTOM_ISL_MODEL_PATH = MODELS_DIR / "isl_custom_gru.pt"
 CUSTOM_ISL_LABEL_MAP_PATH = MODELS_DIR / "label_map_custom.json"
 ISL_TARGET_SIGNS = [
-    "YES",
     "NO",
     "HELP",
     "PAIN",
@@ -69,7 +68,6 @@ RECORDED_SIGNS = [
     "SICK",
     "STOMACH",
     "TODAY",
-    "YES",
     "YOU",
 ]
 RECOGNITION_ALLOWLIST = sorted({*RECORDED_SIGNS, *ISL_TARGET_SIGNS})

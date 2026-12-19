@@ -31,7 +31,6 @@
     "STOMACH",
     "THANKYOU",
     "TODAY",
-    "YES",
     "YESTERDAY",
     "YOU"
   ],
@@ -67,9 +66,8 @@
     "STOMACH": 28,
     "THANKYOU": 29,
     "TODAY": 30,
-    "YES": 31,
-    "YESTERDAY": 32,
-    "YOU": 33
+    "YESTERDAY": 31,
+    "YOU": 32
   },
   "feature_dim": 144,
   "seq_len": 24,

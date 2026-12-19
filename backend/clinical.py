@@ -45,7 +45,6 @@ _SURFACE_ALIASES = {"THANKYOU": "thank"}
 # that the original sign meaning and sign order are preserved.
 BASIC_ISL_SENTENCES: dict[str, str] = {
     "HELLO": "Hello.",
-    "YES": "Yes.",
     "NO": "No.",
     "HELP": "I need help.",
     "PAIN": "I have pain.",

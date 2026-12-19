@@ -45,7 +45,6 @@ def test_landmark_dimension_enforced() -> None:
 def test_basic_isl_mapping() -> None:
     expected = {
         "HELLO": "Hello.",
-        "YES": "Yes.",
         "NO": "No.",
         "HELP": "I need help.",
         "PAIN": "I have pain.",
@@ -66,7 +65,7 @@ def test_basic_isl_mapping() -> None:
     # A leading filler pronoun must not cause the sign meaning to be dropped.
     assert reconstruct_clinical_english(["I", "PAIN"]) == "I have pain."
     assert reconstruct_clinical_english(["I", "FEVER"]) == "I have fever."
-    print("[OK] All 11 basic ISL glosses map to the required clinical sentences (order preserved)")
+    print("[OK] All 10 basic ISL glosses map to the required clinical sentences (order preserved)")
 
 
 def test_multi_sign_reconstruction_uses_every_gloss() -> None:
