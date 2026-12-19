@@ -20,6 +20,7 @@
 | 8 | Model checkpoint | `backend/models/isl_custom_gru.pt` | Retrained on 182 new user clips |
 | 9 | Sentence grammar | `backend/clinical.py` | Grammatical English from glosses (greetings, implied subject, copula/age agreement) — raw `"Patient signed: …"` fallback eliminated |
 | 10 | Recognition scope | `backend/recognition.py`, `backend/config.py`, `backend/inference_ws.py` | Inference allowlist — only locally-recorded + core clinical signs can be emitted |
+| 11 | New sign | `backend/data/clinical/HELLO/`, `backend/models/*` | Added `HELLO` recordings; retrained to **34** classes; wired allowlist + sentence |
 
 ---
 
@@ -222,10 +223,10 @@ untouched).
 - `backend/inference_ws.py`: `/api/isl_status` now reports `allowlist_active` and
   `allowed_signs`.
 
-**Effective allowlist** (intersected with the 33-class checkpoint): 14 recorded signs +
-`DOCTOR`, `MEDICINE`, `THANKYOU` = **17** emittable signs (+ `NO_SIGN`). Note `NO`, `HELP`,
-`WATER`, `FOOD`, `FEVER` are *not* in the trained checkpoint at all, so they cannot be
-recognised regardless.
+**Effective allowlist** (intersected with the 34-class checkpoint): 15 recorded signs
+(incl. `HELLO`) + `DOCTOR`, `MEDICINE`, `THANKYOU` = **18** emittable signs (+ `NO_SIGN`).
+Note `NO`, `HELP`, `WATER`, `FOOD`, `FEVER` are not in the trained checkpoint, so they cannot
+be recognised (the allowlist lists them but the model has no such class).
 
 Blocked classes (15): `ALRIGHT, BABY, BED, CHILD, EVENING, FATHER, GOOD, HEALTHY, HOSPITAL,
 MONDAY, MORNING, MOTHER, NIGHT, OLD, YESTERDAY`.
@@ -282,6 +283,33 @@ backend/.venv/bin/python backend/train_isl_custom.py --data-dir backend/data/cli
 - No backend restart is required: the recognizer is built per WebSocket connection, so new
   sessions pick up the new checkpoint automatically.
 
+### 4.1 `HELLO` sign added (retrain 2026-12-19)
+
+The user recorded a `HELLO` sign (`backend/data/clinical/HELLO/`, 9 clips). Since the trainer
+auto-discovers folders, `HELLO` became a new class; it also has 21 INCLUDE clips, so the
+merged training set is well-populated.
+
+**Exact command:**
+
+```bash
+backend/.venv/bin/python backend/train_isl_custom.py --data-dir backend/data/clinical --epochs 120
+```
+
+**Actual results:**
+
+- Classes: **34** (added `HELLO`)
+- Train / val: 800 / 106
+- **Held-out Top-1 = 94.34% | Top-3 = 97.17% | mean top-1 conf = 0.979** (PROVISIONAL)
+- `HELLO` also added to `RECORDED_SIGNS` (recognition allowlist) and to
+  `BASIC_ISL_SENTENCES` → `"Hello."`, plus a greeting branch so `HELLO I SICK` →
+  `"Hello. I am sick."`
+- Backups created before overwriting:
+  `backend/models/isl_custom_gru.pt.bak_20261219_070439`,
+  `backend/models/label_map_custom.json.bak_20261219_070439`
+
+**Verification:** 8/9 of the recorded `HELLO` clips are classified as `HELLO`; the class is in
+the live model vocab and passes the allowlist.
+
 ---
 
 ## 5. Verification Performed
@@ -290,11 +318,12 @@ backend/.venv/bin/python backend/train_isl_custom.py --data-dir backend/data/cli
 |---|---|---|
 | Clinical grammar | `backend/.venv/bin/python backend/test_clinical.py` | `CLINICAL_GRAMMAR_AND_VOCAB_TESTS_OK` (12/12 + NMM fusion) |
 | Streaming logic | `backend/.venv/bin/python backend/test_streaming.py` | `STREAMING_RECOGNIZER_UNIT_TESTS_OK` |
-| Full pipeline | `backend/.venv/bin/python backend/test_isl_pipeline.py` | `ISL_PIPELINE_TESTS_OK` (vocab=33) |
+| Full pipeline | `backend/.venv/bin/python backend/test_isl_pipeline.py` | `ISL_PIPELINE_TESTS_OK` (vocab=34) |
 | Grammar coverage | 33 glosses + combos diagnostic | 0 raw `"Patient signed: …"` fallbacks |
-| Allowlist scope | 200 random windows → blocked-class leak check | 0 leaks; 17 emittable signs |
+| Allowlist scope | 200 random windows → blocked-class leak check | 0 leaks; 18 emittable signs |
+| HELLO sign | 9 recorded `HELLO` clips through the model | 8/9 classified as `HELLO` |
 | TypeScript build | `cd frontend && npx tsc --noEmit` | clean (exit 0) |
-| Live model status | `GET /api/isl_status` | `model=custom_isl, vocab_size=33` |
+| Live model status | `GET /api/isl_status` | `model=custom_isl, vocab_size=34` |
 
 Note: `test_nmm_ws.py` fails at baseline (TimeoutError waiting for the `nmm_calibration`
 ack) — pre-existing and unrelated to these changes.

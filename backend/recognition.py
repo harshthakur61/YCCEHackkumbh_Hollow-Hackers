@@ -62,6 +62,7 @@ RECORDED_SIGNS = [
     "FRIEND",
     "HAPPY",
     "HEAD",
+    "HELLO",
     "HOWAREYOU",
     "I",
     "PAIN",

@@ -44,6 +44,7 @@ _SURFACE_ALIASES = {"THANKYOU": "thank"}
 # Applied only when a recognised phrase is composed solely of these glosses so
 # that the original sign meaning and sign order are preserved.
 BASIC_ISL_SENTENCES: dict[str, str] = {
+    "HELLO": "Hello.",
     "YES": "Yes.",
     "NO": "No.",
     "HELP": "I need help.",
@@ -280,7 +281,9 @@ def reconstruct_clinical_english(
 
         # Conversational greeting signs form their own sentences.
         greeting = ""
-        if "HOWAREYOU" in gloss_set:
+        if "HELLO" in gloss_set:
+            greeting = "Hello."
+        elif "HOWAREYOU" in gloss_set:
             greeting = "How are you?"
         elif (
             "GOOD" in gloss_set
@@ -294,7 +297,7 @@ def reconstruct_clinical_english(
         age_used_as_modifier = False
         if greeting:
             residual = [
-                g for g in cleaned if g not in {"HOWAREYOU", "GOOD", "YOU", *parts_of_day}
+                g for g in cleaned if g not in {"HELLO", "HOWAREYOU", "GOOD", "YOU", *parts_of_day}
             ]
             rest = reconstruct_clinical_english(residual) if residual else ""
             statement = f"{greeting} {rest}" if rest and rest not in ("I.", "You.") else greeting
