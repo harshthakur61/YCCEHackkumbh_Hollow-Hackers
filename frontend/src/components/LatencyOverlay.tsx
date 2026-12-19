@@ -1,4 +1,6 @@
+import { X } from 'lucide-react';
 import { FrameTimestamps } from '../services/inferenceWs';
+import { Button } from './ui';
 
 export interface LatencySample {
   frameId: number;
@@ -54,8 +56,7 @@ export function computeLatencySample(
   const wsDownCorr = Math.max(0, t_recv + doctorClockOffsetMs - t_clinical_done);
   const doctorToTts = tTtsStart !== undefined ? Math.max(0, tTtsStart - t_recv) : null;
 
-  const endServerTime =
-    (tTtsStart ?? t_recv) + doctorClockOffsetMs;
+  const endServerTime = (tTtsStart ?? t_recv) + doctorClockOffsetMs;
   const startServerTime = t_capture + t_clock_offset_ms;
   const totalP2dCorr = Math.max(0, endServerTime - startServerTime);
 
@@ -101,80 +102,99 @@ export function LatencyOverlay({
   if (!visible) return null;
 
   const rows: Array<{ label: string; vals: number[] }> = [
-    { label: 'Capture → MP', vals: samples.map((s) => s.captureToMp) },
-    { label: 'MP → WS Send', vals: samples.map((s) => s.mpToWsSend) },
-    { label: 'WS Up (corr.)', vals: samples.map((s) => s.wsUpCorr) },
-    { label: 'Model Inference', vals: samples.map((s) => s.modelMs) },
-    { label: 'Clinical + Gate', vals: samples.map((s) => s.clinicalMs) },
-    { label: 'WS Down (corr.)', vals: samples.map((s) => s.wsDownCorr) },
+    { label: 'Capture to Tracking', vals: samples.map((s) => s.captureToMp) },
+    { label: 'Tracking to Send', vals: samples.map((s) => s.mpToWsSend) },
+    { label: 'Upload (corr.)', vals: samples.map((s) => s.wsUpCorr) },
+    { label: 'Translation Model', vals: samples.map((s) => s.modelMs) },
+    { label: 'Phrase Gate', vals: samples.map((s) => s.clinicalMs) },
+    { label: 'Download (corr.)', vals: samples.map((s) => s.wsDownCorr) },
     {
-      label: 'Doctor → TTS',
+      label: 'Doctor to Voice',
       vals: samples.map((s) => s.doctorToTts).filter((v): v is number => v !== null),
     },
-    { label: 'Total P2D (corr.)', vals: samples.map((s) => s.totalP2dCorr) },
+    { label: 'Total End-to-End (corr.)', vals: samples.map((s) => s.totalP2dCorr) },
   ];
 
   return (
     <aside
-      style={{
-        position: 'fixed',
-        bottom: '16px',
-        right: '16px',
-        zIndex: 50,
-        width: '380px',
-        padding: '14px',
-        borderRadius: '12px',
-        background: 'rgba(2, 6, 23, 0.94)',
-        border: '1px solid rgba(56, 189, 248, 0.45)',
-        boxShadow: '0 16px 40px rgba(0, 0, 0, 0.6)',
-        fontSize: '12px',
-        color: '#e2e8f0',
-      }}
+      aria-label="Per-Stage Timing Telemetry"
+      className="ui-telemetry-drawer"
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-        <strong style={{ color: '#38bdf8' }}>
-          Per-Stage Latency (n={samples.length}) • Offset: {doctorClockOffsetMs} ms
-        </strong>
-        <button
-          type="button"
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: 'var(--space-2)',
+          paddingBottom: 'var(--space-3)',
+          borderBottom: '1px solid var(--border-subtle)',
+        }}
+      >
+        <div>
+          <strong style={{ fontFamily: 'var(--font-display)', fontSize: 'var(--text-base)', color: 'var(--accent-primary)' }}>
+            Timing Breakdown
+          </strong>
+          <div className="mono-value" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-tertiary)' }}>
+            n={samples.length} • Offset: {doctorClockOffsetMs} ms
+          </div>
+        </div>
+        <Button
+          variant="ghost"
           onClick={onClose}
-          style={{
-            border: 'none',
-            background: 'transparent',
-            color: '#94a3b8',
-            fontSize: '12px',
-          }}
+          aria-label="Close timing overlay"
+          icon={<X size={16} />}
         >
-          [L] Close
-        </button>
+          [L]
+        </Button>
       </div>
 
-      <table style={{ width: '100%', borderCollapse: 'collapse', fontFamily: 'monospace' }}>
+      <table
+        className="mono-value"
+        style={{
+          width: '100%',
+          borderCollapse: 'collapse',
+          fontSize: 'var(--text-xs)',
+        }}
+      >
         <thead>
-          <tr style={{ color: '#94a3b8', borderBottom: '1px solid rgba(148, 163, 184, 0.2)' }}>
-            <th style={{ textAlign: 'left', padding: '4px 0' }}>Stage (ms)</th>
-            <th style={{ textAlign: 'right', padding: '4px 4px' }}>Last</th>
-            <th style={{ textAlign: 'right', padding: '4px 4px' }}>Mean</th>
-            <th style={{ textAlign: 'right', padding: '4px 0' }}>P95</th>
+          <tr
+            style={{
+              color: 'var(--ink-tertiary)',
+              borderBottom: '1px solid var(--border-subtle)',
+            }}
+          >
+            <th style={{ textAlign: 'left', padding: 'var(--space-2) 0' }}>Stage (ms)</th>
+            <th style={{ textAlign: 'right', padding: 'var(--space-2)' }}>Last</th>
+            <th style={{ textAlign: 'right', padding: 'var(--space-2)' }}>Mean</th>
+            <th style={{ textAlign: 'right', padding: 'var(--space-2) 0' }}>P95</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((r) => {
             const st = statsFor(r.vals);
             const isTotal = r.label.startsWith('Total');
+            const meanVal = r.vals.length > 0 ? r.vals.reduce((a, b) => a + b, 0) / r.vals.length : 0;
+            const heatColor =
+              isTotal && meanVal > 1500
+                ? 'var(--status-danger-ink)'
+                : isTotal && meanVal > 1000
+                  ? 'var(--status-warning-ink)'
+                  : isTotal
+                    ? 'var(--accent-secondary)'
+                    : 'var(--ink-primary)';
             return (
               <tr
                 key={r.label}
                 style={{
-                  borderBottom: '1px solid rgba(148, 163, 184, 0.1)',
-                  fontWeight: isTotal ? 700 : 400,
-                  color: isTotal ? '#34d399' : '#e2e8f0',
+                  borderBottom: '1px solid var(--border-subtle)',
+                  fontWeight: isTotal ? 700 : 500,
+                  color: heatColor,
                 }}
               >
-                <td style={{ padding: '4px 0' }}>{r.label}</td>
-                <td style={{ textAlign: 'right', padding: '4px 4px' }}>{st.last}</td>
-                <td style={{ textAlign: 'right', padding: '4px 4px' }}>{st.mean}</td>
-                <td style={{ textAlign: 'right', padding: '4px 0' }}>{st.p95}</td>
+                <td style={{ padding: 'var(--space-2) 0' }}>{r.label}</td>
+                <td style={{ textAlign: 'right', padding: 'var(--space-2)' }}>{st.last}</td>
+                <td style={{ textAlign: 'right', padding: 'var(--space-2)' }}>{st.mean}</td>
+                <td style={{ textAlign: 'right', padding: 'var(--space-2) 0' }}>{st.p95}</td>
               </tr>
             );
           })}

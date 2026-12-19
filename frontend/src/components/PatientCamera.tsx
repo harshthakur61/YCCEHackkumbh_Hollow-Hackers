@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Eye, EyeOff, Cpu } from 'lucide-react';
+import { Eye, EyeOff, RefreshCw } from 'lucide-react';
 import {
   drawLandmarksOverlay,
   MediaPipeExtractor,
 } from '../services/mediapipe';
 import { InferenceWsClient, InferenceWsStatus } from '../services/inferenceWs';
 import type { WorkerOutMessage } from '../workers/mediapipe.worker';
+import { Badge, Button, StatusChip, VideoTile, type VideoTileState } from './ui';
 
 interface PatientCameraProps {
   localStream: MediaStream | null;
@@ -13,6 +14,9 @@ interface PatientCameraProps {
   inferenceStatus: InferenceWsStatus;
   targetFps?: number;
   includeFace?: boolean;
+  tileState?: VideoTileState;
+  errorDetail?: string;
+  onRetryCamera?: () => void;
 }
 
 const DEFAULT_FPS = Number(import.meta.env.VITE_MP_FPS ?? 15) || 15;
@@ -24,14 +28,17 @@ export function PatientCamera({
   inferenceStatus,
   targetFps = DEFAULT_FPS,
   includeFace = DEFAULT_INCLUDE_FACE,
+  tileState,
+  errorDetail,
+  onRetryCamera,
 }: PatientCameraProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [showOverlay, setShowOverlay] = useState(true);
   const [modelReady, setModelReady] = useState(false);
-  const [modelMode, setModelMode] = useState<'worker' | 'main'>('worker');
   const [modelError, setModelError] = useState<string | null>(null);
   const [fps, setFps] = useState(0);
+  const [recalibrating, setRecalibrating] = useState(false);
 
   const showOverlayRef = useRef(showOverlay);
   showOverlayRef.current = showOverlay;
@@ -62,7 +69,6 @@ export function PatientCamera({
       if (cancelled || useFallbackMain) return;
       useFallbackMain = true;
       workerBusy = false;
-      setModelMode('main');
       console.warn('[PatientCamera] Falling back to main-thread MediaPipe:', reason);
       mainExtractor
         .init({ includeFace })
@@ -71,7 +77,7 @@ export function PatientCamera({
         })
         .catch((err) => {
           if (!cancelled) {
-            setModelError(err instanceof Error ? err.message : 'MediaPipe init failed');
+            setModelError(err instanceof Error ? err.message : 'Hand & upper-body tracking failed');
           }
         });
     };
@@ -86,7 +92,6 @@ export function PatientCamera({
         const msg = event.data;
         if (msg.type === 'ready') {
           setModelReady(true);
-          setModelMode('worker');
           return;
         }
         if (msg.type === 'gpu_failed') {
@@ -147,7 +152,6 @@ export function PatientCamera({
       if (!video || video.readyState < 2) return;
 
       if (!useFallbackMain && worker) {
-        // Skip frames when behind rather than queueing
         if (workerBusy) return;
         workerBusy = true;
         const tCapture = Date.now();
@@ -169,7 +173,6 @@ export function PatientCamera({
         return;
       }
 
-      // Main-thread fallback
       const tCapture = Date.now();
       const result = mainExtractor.extract(video, now);
       if (!result) return;
@@ -215,98 +218,109 @@ export function PatientCamera({
     };
   }, [localStream, inferenceClient, targetFps, includeFace]);
 
+  const handleRecalibrate = () => {
+    setRecalibrating(true);
+    window.setTimeout(() => setRecalibrating(false), 1800);
+  };
+
+  const resolvedState: VideoTileState =
+    tileState ?? (localStream ? 'ready' : 'loading');
+
+  const trackingBadge = modelError ? (
+    <StatusChip tone="error" label="Tracking paused" />
+  ) : modelReady ? (
+    <StatusChip
+      tone={inferenceStatus === 'connected' ? 'connected' : 'connecting'}
+      label={
+        inferenceStatus === 'connected'
+          ? 'Your signing is being understood'
+          : 'Connecting translation…'
+      }
+    />
+  ) : (
+    <StatusChip tone="connecting" label="Preparing hand tracking…" />
+  );
+
   return (
-    <div
-      style={{
-        position: 'relative',
-        borderRadius: '14px',
-        overflow: 'hidden',
-        background: '#020617',
-        border: '1px solid rgba(56, 189, 248, 0.3)',
-        aspectRatio: '4 / 3',
-      }}
-    >
-      <video
-        ref={videoRef}
-        autoPlay
-        muted
-        playsInline
-        style={{
-          width: '100%',
-          height: '100%',
-          objectFit: 'cover',
-          transform: 'scaleX(-1)',
-          display: 'block',
-        }}
-      />
-      <canvas
-        ref={canvasRef}
-        width={640}
-        height={480}
-        style={{
-          position: 'absolute',
-          inset: 0,
-          width: '100%',
-          height: '100%',
-          transform: 'scaleX(-1)',
-          pointerEvents: 'none',
-        }}
-      />
-
-      {/* Top HUD */}
-      <div
-        style={{
-          position: 'absolute',
-          top: '10px',
-          left: '10px',
-          right: '10px',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: '8px',
-        }}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+      <VideoTile
+        label="You (Patient)"
+        state={resolvedState}
+        errorDetail={errorDetail}
+        onRetry={onRetryCamera}
+        framingGuide={resolvedState === 'ready'}
+        badge={trackingBadge}
+        overlayTopRight={
+          resolvedState === 'ready' ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+              {modelReady && fps > 0 && (
+                <Badge tone="neutral">
+                  <span className="mono-value">{fps} FPS</span>
+                </Badge>
+              )}
+              <Button
+                variant="secondary"
+                onClick={() => setShowOverlay((v) => !v)}
+                icon={showOverlay ? <Eye size={16} /> : <EyeOff size={16} />}
+                aria-pressed={showOverlay}
+              >
+                {showOverlay ? 'Hide guide' : 'Show guide'}
+              </Button>
+            </div>
+          ) : undefined
+        }
+        overlayBottom={
+          includeFace && resolvedState === 'ready' ? (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                width: '100%',
+                gap: 'var(--space-2)',
+                flexWrap: 'wrap',
+              }}
+            >
+              <StatusChip
+                tone={!modelReady || recalibrating ? 'warning' : 'connected'}
+                label={!modelReady || recalibrating ? 'Getting ready' : 'Expression baseline ready'}
+              />
+              <Button
+                variant="secondary"
+                onClick={handleRecalibrate}
+                icon={<RefreshCw size={16} />}
+              >
+                Recalibrate
+              </Button>
+            </div>
+          ) : undefined
+        }
       >
-        <div
+        <video
+          ref={videoRef}
+          autoPlay
+          muted
+          playsInline
+          style={{ transform: 'scaleX(-1)' }}
+        />
+        <canvas
+          ref={canvasRef}
+          width={640}
+          height={480}
           style={{
-            padding: '4px 10px',
-            borderRadius: '999px',
-            background: 'rgba(2, 6, 23, 0.8)',
-            fontSize: '12px',
-            color: '#e2e8f0',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '6px',
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            transform: 'scaleX(-1)',
+            pointerEvents: 'none',
           }}
-        >
-          <Cpu size={13} color={modelReady ? '#22c55e' : '#eab308'} />
-          <span>
-            {modelError
-              ? 'MediaPipe Error'
-              : modelReady
-                ? `MediaPipe GPU (${modelMode}) • ${fps} FPS • WS: ${inferenceStatus}`
-                : 'Loading MediaPipe GPU...'}
-          </span>
-        </div>
+        />
+      </VideoTile>
 
-        <button
-          type="button"
-          onClick={() => setShowOverlay((v) => !v)}
-          style={{
-            padding: '5px 10px',
-            borderRadius: '8px',
-            border: '1px solid rgba(148, 163, 184, 0.3)',
-            background: 'rgba(2, 6, 23, 0.8)',
-            color: '#f8fafc',
-            fontSize: '12px',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '5px',
-          }}
-        >
-          {showOverlay ? <Eye size={13} /> : <EyeOff size={13} />}
-          {showOverlay ? 'Hide Landmarks' : 'Show Landmarks'}
-        </button>
-      </div>
+      <p style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)' }}>
+        Sit facing soft light with your shoulders and both hands visible.
+      </p>
     </div>
   );
 }

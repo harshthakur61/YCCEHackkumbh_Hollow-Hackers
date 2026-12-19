@@ -1,3 +1,15 @@
+import { useState } from 'react';
+import { Captions } from 'lucide-react';
+import { Badge, Card, SegmentedControl, type SegmentedOption } from './ui';
+
+type CaptionFontSize = '24px' | '30px' | '36px';
+
+const FONT_SIZE_OPTIONS: SegmentedOption<CaptionFontSize>[] = [
+  { value: '24px', label: '24px' },
+  { value: '30px', label: '30px' },
+  { value: '36px', label: '36px' },
+];
+
 interface CaptionPanelProps {
   interimText: string;
   finalText: string;
@@ -9,54 +21,75 @@ export function CaptionPanel({
   finalText,
   d2pLatencyMs,
 }: CaptionPanelProps) {
+  const [fontSize, setFontSize] = useState<CaptionFontSize>('24px');
   const displayInterim = interimText.trim();
   const displayFinal = finalText.trim();
+  const hasSpeech = Boolean(displayFinal || displayInterim);
 
   return (
-    <section
-      aria-live="polite"
-      style={{
-        padding: '20px 24px',
-        borderRadius: '14px',
-        backgroundColor: '#000000',
-        border: '2px solid #facc15',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '8px',
-        minHeight: '116px',
-      }}
+    <Card
+      spotlight
+      padding="md"
+      title={
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+          <Captions size={20} aria-hidden="true" />
+          <span>Doctor Live Captions</span>
+        </span>
+      }
+      subtitle="High-contrast captions update automatically as your doctor speaks."
+      actions={
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 'var(--space-3)',
+            flexWrap: 'wrap',
+          }}
+        >
+          {d2pLatencyMs !== null && (
+            <Badge tone="neutral">
+              <span className="mono-value">Delay: {d2pLatencyMs} ms</span>
+            </Badge>
+          )}
+          <SegmentedControl
+            label="Caption text size"
+            options={FONT_SIZE_OPTIONS}
+            value={fontSize}
+            onChange={setFontSize}
+          />
+        </div>
+      }
     >
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          fontSize: '12px',
-          fontWeight: 700,
-          letterSpacing: '0.06em',
-          textTransform: 'uppercase',
-          color: '#facc15',
-        }}
-      >
-        <span>Doctor Live Captions (High Contrast)</span>
-        {d2pLatencyMs !== null && <span>D2P: {d2pLatencyMs} ms</span>}
+      <div aria-live="polite" className="ui-caption-theatre">
+        <div
+          className="break-ui"
+          style={{
+            fontSize,
+            fontWeight: 700,
+            lineHeight: 'var(--leading-snug)',
+            color: 'var(--caption-fg)',
+          }}
+        >
+          {!hasSpeech && (
+            <span style={{ color: 'var(--caption-interim)', fontWeight: 600 }}>
+              Waiting for your doctor to speak…
+            </span>
+          )}
+          {displayFinal && <span>{displayFinal}</span>}
+          {displayInterim && (
+            <span
+              style={{
+                color: 'var(--caption-interim)',
+                marginLeft: displayFinal ? 'var(--space-2)' : 0,
+                textDecoration: 'underline',
+                textUnderlineOffset: '4px',
+              }}
+            >
+              {displayInterim}
+            </span>
+          )}
+        </div>
       </div>
-
-      <div
-        style={{
-          fontSize: '24px',
-          fontWeight: 700,
-          lineHeight: 1.35,
-          color: '#ffffff',
-        }}
-      >
-        {displayFinal || (!displayInterim ? 'Waiting for doctor speech...' : '')}
-        {displayInterim && (
-          <span style={{ color: '#facc15', marginLeft: displayFinal ? '8px' : '0' }}>
-            {displayInterim}
-          </span>
-        )}
-      </div>
-    </section>
+    </Card>
   );
 }

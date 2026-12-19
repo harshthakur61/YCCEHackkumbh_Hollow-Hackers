@@ -137,11 +137,21 @@ class IncludeKeypointDataset(Dataset):
         return torch.from_numpy(arr), torch.tensor(self.labels[idx], dtype=torch.long)
 
 
-def load_include_splits(dim: int) -> tuple[list[Path], list[int], list[Path], list[int], list[str], dict[str, int]]:
+def load_clinical_gloss_set() -> set[str]:
+    vocab_path = ROOT_DIR / "assets" / "clinical_vocabulary.json"
+    data = json.loads(vocab_path.read_text(encoding="utf-8"))
+    return {str(g).strip().upper() for p in data["clinical_phrases"] for g in p["glosses"]}
+
+
+def load_include_splits(
+    dim: int,
+    clinical_only: bool = False,
+) -> tuple[list[Path], list[int], list[Path], list[int], list[str], dict[str, int]]:
     manifest = INCLUDE_DIR / f"manifest_{dim}.csv"
     if not manifest.exists():
         raise FileNotFoundError(f"Missing {manifest}. Run backend/prepare_include.py first.")
 
+    allowed_clinical = load_clinical_gloss_set() if clinical_only else None
     train_rows: list[tuple[Path, str]] = []
     val_rows: list[tuple[Path, str]] = []
     labels_set: set[str] = {"NO_SIGN"}
@@ -150,6 +160,8 @@ def load_include_splits(dim: int) -> tuple[list[Path], list[int], list[Path], li
         for row in csv.DictReader(f):
             sp = row["split"].strip().lower()
             lbl = row["label"].strip().upper()
+            if allowed_clinical is not None and lbl not in allowed_clinical:
+                continue
             p = ROOT_DIR / row["npy_path"]
             if not p.exists():
                 continue
@@ -287,6 +299,7 @@ def train_single_run(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Train ClinicalGRUModel on AI4Bharat INCLUDE")
     parser.add_argument("--no-face", action="store_true")
+    parser.add_argument("--clinical-only", action="store_true", help="Train only on clinical_vocabulary.json glosses + NO_SIGN")
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--lr", type=float, default=1.5e-3)
@@ -301,7 +314,9 @@ def main() -> None:
 
     include_face = not args.no_face
     dim = FEATURE_DIM_WITH_FACE if include_face else FEATURE_DIM_NO_FACE
-    train_paths, train_y, val_paths, val_y, id_to_label, split_sizes = load_include_splits(dim)
+    train_paths, train_y, val_paths, val_y, id_to_label, split_sizes = load_include_splits(
+        dim, clinical_only=args.clinical_only
+    )
 
     print(
         f"[train_include] dim={dim} | classes={len(id_to_label)} | train={split_sizes['train']} | dev={split_sizes['val']} | seed={args.seed}",
@@ -347,12 +362,16 @@ def main() -> None:
             best_cfg = cfg
 
     assert best_overall_state is not None
-    model_out = args.model_out or (
-        CLINICAL_MODEL_PATH if include_face else BACKEND_DIR / "models" / "clinical_gru_144.pt"
-    )
-    label_map_out = args.label_map_out or (
-        LABEL_MAP_PATH if include_face else BACKEND_DIR / "models" / "label_map_144.json"
-    )
+    if args.clinical_only:
+        model_out = args.model_out or (BACKEND_DIR / "models" / f"clinical_gru_only_{dim}.pt")
+        label_map_out = args.label_map_out or (BACKEND_DIR / "models" / f"label_map_clinical_{dim}.json")
+    else:
+        model_out = args.model_out or (
+            CLINICAL_MODEL_PATH if include_face else BACKEND_DIR / "models" / "clinical_gru_144.pt"
+        )
+        label_map_out = args.label_map_out or (
+            LABEL_MAP_PATH if include_face else BACKEND_DIR / "models" / "label_map_144.json"
+        )
     model_out.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
         {

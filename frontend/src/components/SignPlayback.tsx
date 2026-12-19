@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Film, Hand } from 'lucide-react';
+import { Badge, Card } from './ui';
 
 interface ClinicalPhraseEntry {
   id: string;
@@ -11,6 +12,41 @@ interface ClinicalPhraseEntry {
 
 interface SignPlaybackProps {
   finalDoctorText: string;
+}
+
+interface CanvasPalette {
+  bg: string;
+  surface: string;
+  torso: string;
+  headFill: string;
+  eye: string;
+  rightHand: string;
+  leftHand: string;
+}
+
+function readCanvasPalette(): CanvasPalette {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return {
+      bg: '',
+      surface: '',
+      torso: '',
+      headFill: '',
+      eye: '',
+      rightHand: '',
+      leftHand: '',
+    };
+  }
+  const styles = getComputedStyle(document.documentElement);
+  const token = (name: string) => styles.getPropertyValue(name).trim();
+  return {
+    bg: token('--caption-bg') || token('--video-bg'),
+    surface: token('--video-bg'),
+    torso: token('--status-success-border'),
+    headFill: token('--surface-2'),
+    eye: token('--video-fg'),
+    rightHand: token('--accent-info-border'),
+    leftHand: token('--status-warning-border'),
+  };
 }
 
 const DEFAULT_PHRASES: ClinicalPhraseEntry[] = [
@@ -63,14 +99,14 @@ function drawAvatarFrame(
   h: number,
   gloss: string,
   phaseT: number,
+  palette: CanvasPalette,
   recordedPose?: number[]
 ): void {
   ctx.clearRect(0, 0, w, h);
 
-  // Subtle radial backdrop
   const grad = ctx.createRadialGradient(w / 2, h / 2, 10, w / 2, h / 2, w * 0.6);
-  grad.addColorStop(0, '#0f172a');
-  grad.addColorStop(1, '#020617');
+  grad.addColorStop(0, palette.surface);
+  grad.addColorStop(1, palette.bg);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
@@ -85,24 +121,28 @@ function drawAvatarFrame(
 
   // Head
   const [hx, hy] = toCanvas(0, -0.52);
-  ctx.strokeStyle = '#34d399';
-  ctx.fillStyle = 'rgba(16, 185, 129, 0.14)';
-  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = palette.torso;
+  ctx.save();
+  ctx.globalAlpha = 0.16;
+  ctx.fillStyle = palette.headFill;
   ctx.beginPath();
   ctx.arc(hx, hy, scale * 0.24, 0, Math.PI * 2);
   ctx.fill();
+  ctx.restore();
+
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(hx, hy, scale * 0.24, 0, Math.PI * 2);
   ctx.stroke();
 
   // Eyes
-  ctx.fillStyle = '#a7f3d0';
+  ctx.fillStyle = palette.eye;
   ctx.beginPath();
   ctx.arc(hx - scale * 0.08, hy - scale * 0.03, 2.5, 0, Math.PI * 2);
   ctx.arc(hx + scale * 0.08, hy - scale * 0.03, 2.5, 0, Math.PI * 2);
   ctx.fill();
 
   if (recordedPose && recordedPose.length >= 144) {
-    // Render recorded 152-dim normalized pose:
-    // Hands: [0..62] and [63..125], Upper pose [126..143]: L_sh, R_sh, L_el, R_el, L_wr, R_wr
     const posePts: Array<[number, number]> = [];
     for (let i = 0; i < 6; i++) {
       const base = 126 + i * 3;
@@ -110,8 +150,7 @@ function drawAvatarFrame(
     }
     const [lSh, rSh, lEl, rEl, lWr, rWr] = posePts;
 
-    // Torso & arms
-    ctx.strokeStyle = '#34d399';
+    ctx.strokeStyle = palette.torso;
     ctx.lineWidth = 4;
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -125,13 +164,13 @@ function drawAvatarFrame(
     ctx.lineTo(rWr[0], rWr[1]);
     ctx.stroke();
 
-    // Articulated hands
     for (let handIdx = 0; handIdx < 2; handIdx++) {
       const offset = handIdx * 63;
       const sum = recordedPose.slice(offset, offset + 63).reduce((a, b) => a + Math.abs(b), 0);
       if (sum < 1e-3) continue;
-      ctx.strokeStyle = handIdx === 0 ? '#38bdf8' : '#f472b6';
-      ctx.fillStyle = handIdx === 0 ? '#7dd3fc' : '#f9a8d4';
+      const handColor = handIdx === 0 ? palette.rightHand : palette.leftHand;
+      ctx.strokeStyle = handColor;
+      ctx.fillStyle = handColor;
       ctx.lineWidth = 2;
       for (const [a, b] of HAND_CONNECTIONS) {
         const ax = -recordedPose[offset + a * 3];
@@ -155,7 +194,6 @@ function drawAvatarFrame(
     return;
   }
 
-  // Procedural animated ISL-style signing fallback for any gloss
   const seed = hashGloss(gloss);
   const wave = Math.sin(phaseT * Math.PI * 2);
   const wave2 = Math.cos(phaseT * Math.PI * 2 + (seed % 5));
@@ -174,7 +212,7 @@ function drawAvatarFrame(
     ? toCanvas(-0.26 - 0.18 * wave2, -0.05 + 0.12 * wave)
     : toCanvas(-0.54, 0.65);
 
-  ctx.strokeStyle = '#34d399';
+  ctx.strokeStyle = palette.torso;
   ctx.lineWidth = 4;
   ctx.lineCap = 'round';
   ctx.beginPath();
@@ -188,7 +226,6 @@ function drawAvatarFrame(
   ctx.lineTo(rWr[0], rWr[1]);
   ctx.stroke();
 
-  // Draw articulated palm + 5 fingers at active wrists
   const drawMiniHand = (wx: number, wy: number, color: string, spread: number) => {
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
@@ -205,9 +242,9 @@ function drawAvatarFrame(
     }
   };
 
-  drawMiniHand(rWr[0], rWr[1], '#38bdf8', wave);
+  drawMiniHand(rWr[0], rWr[1], palette.rightHand, wave);
   if (twoHanded) {
-    drawMiniHand(lWr[0], lWr[1], '#f472b6', wave2);
+    drawMiniHand(lWr[0], lWr[1], palette.leftHand, wave2);
   }
 }
 
@@ -287,11 +324,11 @@ export function SignPlayback({ finalDoctorText }: SignPlaybackProps) {
     return () => window.clearInterval(timer);
   }, [matched]);
 
-  // Animate Digital ISL Avatar on canvas whenever no .mp4 video is playing
   useEffect(() => {
     if (videoAvailable || !matched || matched.glosses.length === 0) return;
     let rafId = 0;
     const start = performance.now();
+    const palette = readCanvasPalette();
 
     const render = (now: number) => {
       rafId = requestAnimationFrame(render);
@@ -309,38 +346,44 @@ export function SignPlayback({ finalDoctorText }: SignPlaybackProps) {
           ? recordedSeq[Math.floor(phaseT * recordedSeq.length) % recordedSeq.length]
           : undefined;
 
-      drawAvatarFrame(ctx, canvas.width, canvas.height, currentGloss, phaseT, recordedPose);
+      drawAvatarFrame(
+        ctx,
+        canvas.width,
+        canvas.height,
+        currentGloss,
+        phaseT,
+        palette,
+        recordedPose
+      );
     };
 
     rafId = requestAnimationFrame(render);
     return () => cancelAnimationFrame(rafId);
   }, [videoAvailable, matched, activeGlossIdx, glossPoses]);
 
-  const activeGloss = matched?.glosses[activeGlossIdx % Math.max(1, matched.glosses.length)];
+  const activeGloss = matched?.glosses[activeGlossIdx % Math.max(1, matched?.glosses.length ?? 1)];
+  const isEmpty = !matched || matched.glosses.length === 0;
 
   return (
-    <section
-      style={{
-        padding: '16px',
-        borderRadius: '14px',
-        background: 'rgba(15, 23, 42, 0.9)',
-        border: '1px solid rgba(52, 211, 153, 0.3)',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '12px',
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 700, color: '#34d399' }}>
-        {videoAvailable ? <Film size={15} /> : <Hand size={15} />}
-        <span>
-          ISL Sign Output ({videoAvailable ? 'Preloaded Local Video' : 'Digital ISL Avatar + Gloss Sequence'})
+    <Card
+      padding="md"
+      state={isEmpty ? 'empty' : 'default'}
+      title={
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+          {videoAvailable ? <Film size={18} aria-hidden="true" /> : <Hand size={18} aria-hidden="true" />}
+          <span>Sign Language Playback</span>
         </span>
-      </div>
-
-      {!matched || matched.glosses.length === 0 ? (
-        <div style={{ color: '#64748b', fontSize: '14px', padding: '12px 0' }}>
-          Doctor&apos;s instructions will play here in ISL with the digital signing avatar.
-        </div>
+      }
+      actions={
+        <Badge tone={videoAvailable ? 'success' : 'info'}>
+          {videoAvailable ? 'Recorded sign video' : 'Animated sign sequence'}
+        </Badge>
+      }
+    >
+      {isEmpty ? (
+        <p style={{ color: 'var(--ink-secondary)', fontSize: 'var(--text-base)' }}>
+          Your doctor&apos;s instructions will play here in sign language as they speak.
+        </p>
       ) : videoAvailable && matched.isl_video ? (
         <video
           key={matched.isl_video}
@@ -349,58 +392,89 @@ export function SignPlayback({ finalDoctorText }: SignPlaybackProps) {
           loop
           muted
           playsInline
-          style={{ width: '100%', maxHeight: '220px', borderRadius: '10px', background: '#000' }}
+          style={{
+            width: '100%',
+            maxHeight: '240px',
+            borderRadius: 'var(--radius-inner)',
+            backgroundColor: 'var(--video-bg)',
+          }}
         />
       ) : (
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '16px' }}>
-          <div style={{ position: 'relative', borderRadius: '12px', overflow: 'hidden', border: '1px solid rgba(52, 211, 153, 0.35)' }}>
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: 'var(--space-4)',
+          }}
+        >
+          <div
+            style={{
+              position: 'relative',
+              borderRadius: 'var(--radius-inner)',
+              overflow: 'hidden',
+              border: '1px solid var(--border-subtle)',
+              backgroundColor: 'var(--video-bg)',
+            }}
+          >
             <canvas ref={canvasRef} width={260} height={190} style={{ display: 'block' }} />
             {activeGloss && (
               <div
                 style={{
                   position: 'absolute',
-                  bottom: '8px',
-                  left: '8px',
-                  right: '8px',
+                  bottom: 'var(--space-2)',
+                  left: 'var(--space-2)',
+                  right: 'var(--space-2)',
                   textAlign: 'center',
-                  fontSize: '12px',
-                  fontWeight: 800,
-                  color: '#a7f3d0',
-                  background: 'rgba(2, 6, 23, 0.75)',
-                  padding: '3px 8px',
-                  borderRadius: '6px',
+                  fontSize: 'var(--text-xs)',
+                  fontWeight: 700,
+                  color: 'var(--video-fg)',
+                  backgroundColor: 'var(--video-overlay-bg)',
+                  padding: 'var(--space-1) var(--space-2)',
+                  borderRadius: 'var(--radius-inner)',
                 }}
               >
-                Signing: {activeGloss} {glossPoses[activeGloss] ? '(Recorded Pose)' : '(Avatar)'}
+                Signing: {activeGloss}
               </div>
             )}
           </div>
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', flex: 1 }}>
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: 'var(--space-2)',
+              flex: 1,
+              minWidth: '200px',
+            }}
+          >
             {matched.glosses.map((gloss, idx) => {
               const active = idx === activeGlossIdx;
               return (
-                <div
+                <span
                   key={`${gloss}-${idx}`}
                   style={{
-                    padding: '10px 16px',
-                    borderRadius: '10px',
-                    fontWeight: 800,
-                    fontSize: '16px',
-                    letterSpacing: '0.04em',
-                    background: active ? '#10b981' : '#020617',
-                    color: active ? '#022c22' : '#94a3b8',
-                    border: active ? '2px solid #6ee7b7' : '1px solid rgba(148, 163, 184, 0.25)',
-                    transition: 'all 150ms ease',
+                    padding: 'var(--space-2) var(--space-4)',
+                    borderRadius: 'var(--radius-control)',
+                    fontWeight: 700,
+                    fontSize: 'var(--text-base)',
+                    letterSpacing: '0.03em',
+                    backgroundColor: active ? 'var(--accent-secondary)' : 'var(--surface-2)',
+                    color: active ? 'var(--on-accent-secondary)' : 'var(--ink-secondary)',
+                    border: active
+                      ? '1px solid var(--accent-secondary)'
+                      : '1px solid var(--border-subtle)',
+                    transition:
+                      'background-color var(--dur-micro) var(--ease-out-ui), color var(--dur-micro) var(--ease-out-ui)',
                   }}
                 >
                   {gloss}
-                </div>
+                </span>
               );
             })}
           </div>
         </div>
       )}
-    </section>
+    </Card>
   );
 }

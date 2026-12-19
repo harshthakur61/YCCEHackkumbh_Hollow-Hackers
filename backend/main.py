@@ -13,8 +13,9 @@ import re
 from pathlib import Path
 import numpy as np
 
-from inference_ws import inference_endpoint
-from recognition import FEATURE_DIM
+from config import FEATURE_DIM_NO_FACE
+from inference_ws import build_isl_status, inference_endpoint
+from recognition import FEATURE_DIM, ISL_TARGET_SIGNS
 from signaling import room_manager, signaling_endpoint
 
 logging.basicConfig(
@@ -79,10 +80,17 @@ async def get_gloss_poses() -> dict[str, list[list[float]]]:
 
 DATA_CLINICAL_DIR = Path(__file__).resolve().parent / "data" / "clinical"
 DATA_NMM_DIR = Path(__file__).resolve().parent / "data" / "nmm"
+DATA_ISL_DIR = Path(__file__).resolve().parent / "data" / "isl"
 ALLOWED_NMM_CONDITIONS = {"statement", "yn_question", "wh_question", "negation"}
 
 
 class SaveSampleRequest(BaseModel):
+    sign_label: str
+    signer_id: str
+    frames: list[list[float]]
+
+
+class SaveIslSampleRequest(BaseModel):
     sign_label: str
     signer_id: str
     frames: list[list[float]]
@@ -241,6 +249,75 @@ async def nmm_stats() -> dict[str, object]:
             for f in files:
                 signers.add(f.stem.split("_", 1)[0])
     return {"counts": counts, "total": total, "signers": sorted(signers)}
+
+
+@app.get("/api/isl_status")
+async def isl_status() -> dict[str, object]:
+    """Report the live checkpoint, feature dim, and which target signs it supports."""
+    return build_isl_status()
+
+
+@app.post("/dataset/save_isl")
+async def save_isl_sample(payload: SaveIslSampleRequest) -> dict[str, object]:
+    """Save a (T, 144) normalized hand+pose clip (no face) for custom ISL training."""
+    label = _sanitize_token(payload.sign_label.upper(), "UNKNOWN")
+    signer = _sanitize_token(payload.signer_id, "signerA")
+
+    arr = np.asarray(payload.frames, dtype=np.float32)
+    if arr.ndim != 2 or arr.shape[0] < 10 or arr.shape[1] != FEATURE_DIM_NO_FACE:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Expected frames shape (T >= 10, {FEATURE_DIM_NO_FACE}), got {tuple(arr.shape)}"
+            ),
+        )
+    if not np.all(np.isfinite(arr)):
+        arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+
+    label_dir = DATA_ISL_DIR / label
+    label_dir.mkdir(parents=True, exist_ok=True)
+
+    existing = list(label_dir.glob(f"{signer}_*.npy"))
+    next_idx = len(existing)
+    out_path = label_dir / f"{signer}_{next_idx:04d}.npy"
+    while out_path.exists():
+        next_idx += 1
+        out_path = label_dir / f"{signer}_{next_idx:04d}.npy"
+
+    np.save(out_path, arr)
+    total_for_label = len(list(label_dir.glob("*.npy")))
+    return {
+        "status": "saved",
+        "sign_label": label,
+        "signer_id": signer,
+        "num_frames": int(arr.shape[0]),
+        "feature_dim": int(arr.shape[1]),
+        "path": str(out_path),
+        "label_count": total_for_label,
+    }
+
+
+@app.get("/dataset/isl_stats")
+async def isl_stats() -> dict[str, object]:
+    """Return recorded custom-ISL clip counts per sign and distinct signers."""
+    counts: dict[str, int] = {}
+    signers: set[str] = set()
+    total = 0
+    if DATA_ISL_DIR.exists():
+        for label_dir in sorted(DATA_ISL_DIR.iterdir()):
+            if not label_dir.is_dir():
+                continue
+            files = list(label_dir.glob("*.npy"))
+            counts[label_dir.name] = len(files)
+            total += len(files)
+            for f in files:
+                signers.add(f.stem.rsplit("_", 1)[0])
+    return {
+        "counts": counts,
+        "total": total,
+        "signers": sorted(signers),
+        "target_signs": ISL_TARGET_SIGNS,
+    }
 
 
 @app.websocket("/ws/signaling/{room_id}")

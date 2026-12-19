@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Activity, ArrowLeft } from 'lucide-react';
 import { DoctorPanel } from '../components/DoctorPanel';
 import {
   computeLatencySample,
   LatencyOverlay,
   LatencySample,
 } from '../components/LatencyOverlay';
+import { AppShell, Badge, Button, type StatusChipTone } from '../components/ui';
 import { VideoCall } from '../components/VideoCall';
 import {
   InferenceMessage,
@@ -21,6 +23,7 @@ import {
 } from '../services/speech';
 
 export function Doctor() {
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const roomId = searchParams.get('room')?.trim() || 'room-01';
 
@@ -85,22 +88,29 @@ export function Doctor() {
             setP2dLatencyMs(msg.latency_ms);
           }
 
+          const hasUncertainNmm = Boolean(msg.nmm?.some((t) => t.possible));
           if (
-            (msg.status === 'confirmed_auto' || msg.status === 'needs_confirmation') &&
+            (msg.status === 'confirmed_auto' ||
+              (msg.status === 'needs_confirmation' && msg.confidence >= 0.45)) &&
+            !hasUncertainNmm &&
             ttsEnabledRef.current
           ) {
-            speakClinicalText(msg.sentence, (tTtsStart) => {
-              const ttsSample = computeLatencySample(
-                frameId,
-                baseTimestamps,
-                doctorOffset,
-                tTtsStart
-              );
-              if (ttsSample) {
-                setP2dLatencyMs(Math.round(ttsSample.totalP2dCorr));
-                setLatencySamples((prev) => [...prev.slice(-49), ttsSample]);
-              }
-            });
+            speakClinicalText(
+              msg.sentence,
+              (tTtsStart) => {
+                const ttsSample = computeLatencySample(
+                  frameId,
+                  baseTimestamps,
+                  doctorOffset,
+                  tTtsStart
+                );
+                if (ttsSample) {
+                  setP2dLatencyMs(Math.round(ttsSample.totalP2dCorr));
+                  setLatencySamples((prev) => [...prev.slice(-49), ttsSample]);
+                }
+              },
+              false
+            );
           }
         }
       },
@@ -136,64 +146,107 @@ export function Doctor() {
     }
   };
 
+  const shellTone: StatusChipTone =
+    inferenceStatus === 'connected'
+      ? 'connected'
+      : inferenceStatus === 'connecting'
+        ? 'connecting'
+        : inferenceStatus === 'error'
+          ? 'error'
+          : 'neutral';
+
+  const shellLabel =
+    inferenceStatus === 'connected'
+      ? 'Translation ready'
+      : inferenceStatus === 'connecting'
+        ? 'Connecting translation…'
+        : inferenceStatus === 'error'
+          ? 'Translation offline'
+          : 'Disconnected';
+
   const latencyBar = (
     <div
       style={{
         display: 'flex',
         flexWrap: 'wrap',
-        gap: '16px',
-        padding: '8px 14px',
-        borderRadius: '10px',
-        background: 'rgba(15, 23, 42, 0.7)',
-        border: '1px solid rgba(148, 163, 184, 0.15)',
-        fontSize: '12px',
-        color: '#94a3b8',
+        alignItems: 'center',
+        gap: 'var(--space-2)',
       }}
     >
-      <span>Inference WS: <strong style={{ color: '#e2e8f0' }}>{inferenceStatus}</strong></span>
-      <span>P2D Latency: <strong style={{ color: '#34d399' }}>{p2dLatencyMs !== null ? `${p2dLatencyMs} ms` : '—'}</strong></span>
-      <span>STT Engine: <strong style={{ color: '#38bdf8' }}>{sttListening ? 'Listening (en-IN)' : 'Idle'}</strong></span>
-      <span style={{ color: '#64748b' }}>Press [L] for per-stage latency overlay</span>
+      <Badge tone={inferenceStatus === 'connected' ? 'success' : 'neutral'}>
+        Translation link: {inferenceStatus}
+      </Badge>
+      <Badge tone="info">
+        <span className="mono-value">
+          Sign to doctor: {p2dLatencyMs !== null ? `${p2dLatencyMs} ms` : '—'}
+        </span>
+      </Badge>
+      <Badge tone={sttListening ? 'success' : 'neutral'}>
+        Speech mic: {sttListening ? 'Listening' : 'Idle'}
+      </Badge>
     </div>
   );
 
   return (
-    <main style={{ maxWidth: '1120px', margin: '0 auto', padding: '24px 16px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      <header>
-        <h1 style={{ fontSize: '22px', fontWeight: 700 }}>
-          MED-04 Telehealth — Doctor Console
-        </h1>
-        <p style={{ color: '#94a3b8', fontSize: '14px', marginTop: '4px' }}>
-          Live WebRTC consultation with ISL clinical reconstruction, safety confirmation, TTS, and streaming STT.
-        </p>
-      </header>
+    <AppShell
+      roomId={roomId}
+      role="Doctor"
+      layout="cockpit"
+      connectionTone={shellTone}
+      connectionLabel={shellLabel}
+      headerActions={
+        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+          <Button
+            variant="ghost"
+            icon={<Activity size={16} />}
+            onClick={() => setShowLatencyOverlay((v) => !v)}
+            aria-pressed={showLatencyOverlay}
+          >
+            Timing [L]
+          </Button>
+          <Button
+            variant="ghost"
+            icon={<ArrowLeft size={16} />}
+            onClick={() => navigate('/')}
+          >
+            Change Room
+          </Button>
+        </div>
+      }
+    >
+      <div className="ui-cockpit ui-cockpit--doctor">
+        <div className="ui-cockpit__stage">
+          <VideoCall roomId={roomId} role="doctor" latencyBar={latencyBar} />
+        </div>
 
-      <DoctorPanel
-        activeGlosses={activeGlosses}
-        latestPrediction={history[0] ?? null}
-        history={history}
-        ttsEnabled={ttsEnabled}
-        onToggleTts={() => setTtsEnabled((v) => !v)}
-        onConfirmPrediction={(pred) => {
-          clientRef.current?.sendPredictionFeedback('confirmed', pred.sentence);
-        }}
-        onRequestRepeat={(pred) => {
-          clientRef.current?.sendPredictionFeedback('repeat_requested', pred.sentence);
-        }}
-        sttListening={sttListening}
-        sttSupported={isWebSpeechSupported()}
-        sttError={sttError}
-        doctorTranscript={doctorTranscript}
-        onToggleStt={handleToggleStt}
-      />
+        <aside className="ui-cockpit__rail" aria-label="Clinical transcript and speech controls">
+          <DoctorPanel
+            activeGlosses={activeGlosses}
+            latestPrediction={history[0] ?? null}
+            history={history}
+            ttsEnabled={ttsEnabled}
+            onToggleTts={() => setTtsEnabled((v) => !v)}
+            onConfirmPrediction={(pred) => {
+              clientRef.current?.sendPredictionFeedback('confirmed', pred.sentence);
+            }}
+            onRequestRepeat={(pred) => {
+              clientRef.current?.sendPredictionFeedback('repeat_requested', pred.sentence);
+            }}
+            sttListening={sttListening}
+            sttSupported={isWebSpeechSupported()}
+            sttError={sttError}
+            doctorTranscript={doctorTranscript}
+            onToggleStt={handleToggleStt}
+          />
+        </aside>
+      </div>
 
-      <VideoCall roomId={roomId} role="doctor" latencyBar={latencyBar} />
       <LatencyOverlay
         visible={showLatencyOverlay}
         samples={latencySamples}
         doctorClockOffsetMs={clientRef.current?.getClockOffsetMs() ?? 0}
         onClose={() => setShowLatencyOverlay(false)}
       />
-    </main>
+    </AppShell>
   );
 }

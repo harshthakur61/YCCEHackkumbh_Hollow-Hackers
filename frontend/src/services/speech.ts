@@ -192,10 +192,15 @@ function selectPreferredEnInVoice(): SpeechSynthesisVoice | null {
 
 export function speakClinicalText(
   text: string,
-  onStart?: (ts: number) => void
+  onStart?: (ts: number) => void,
+  interrupt = true
 ): void {
   if (!('speechSynthesis' in window) || !text.trim()) return;
-  window.speechSynthesis.cancel();
+  // Continuous patient signing streams one sentence per sign; queue them so the
+  // speech plays back-to-back instead of each new sign cutting off the previous.
+  if (interrupt) {
+    window.speechSynthesis.cancel();
+  }
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = 'en-IN';
   const voice = selectPreferredEnInVoice();

@@ -1,8 +1,32 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { ArrowLeft, Circle, Cpu, Database, ShieldCheck, Smile, Square } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Circle,
+  Database,
+  Smile,
+  Square,
+} from 'lucide-react';
+import {
+  AppShell,
+  Badge,
+  Button,
+  Card,
+  CheckboxField,
+  InputField,
+  SegmentedControl,
+  SelectField,
+  StatusChip,
+  Toast,
+  VideoTile,
+  type SegmentedOption,
+  type StatusChipTone,
+  type VideoTileState,
+} from '../components/ui';
 import {
   drawLandmarksOverlay,
+  FEATURE_DIM_NO_FACE,
   MediaPipeExtractor,
 } from '../services/mediapipe';
 
@@ -17,7 +41,15 @@ interface ClinicalPhraseItem {
   english: string;
 }
 
+type RecordMode = 'nmm' | 'isolated' | 'isl';
 type NmmCondition = 'statement' | 'yn_question' | 'wh_question' | 'negation';
+type RecordPhase = 'idle' | 'calibrating' | 'countdown' | 'recording' | 'saving';
+
+const MODE_OPTIONS: SegmentedOption<RecordMode>[] = [
+  { value: 'nmm', label: 'Expression Phrase Mode' },
+  { value: 'isolated', label: 'Single Sign Mode' },
+  { value: 'isl', label: 'Basic ISL Mode (144-d)' },
+];
 
 const NMM_CONDITIONS: Array<{ key: NmmCondition; label: string; hint: string }> = [
   { key: 'statement', label: 'Statement (Neutral)', hint: 'Neutral brows, steady head' },
@@ -28,31 +60,59 @@ const NMM_CONDITIONS: Array<{ key: NmmCondition; label: string; hint: string }> 
 
 const FALLBACK_LABELS = ['NO_SIGN', 'I', 'SICK', 'TODAY', 'YESTERDAY', 'HOSPITAL', 'DOCTOR', 'MEDICINE'];
 
+// Basic ISL signs the bundled checkpoints do NOT cover; recorded as 144-d clips.
+const ISL_TARGET_LABELS = [
+  'YES',
+  'NO',
+  'HELP',
+  'PAIN',
+  'WATER',
+  'FOOD',
+  'DOCTOR',
+  'MEDICINE',
+  'FEVER',
+  'THANKYOU',
+  'NO_SIGN',
+];
+
+function isPermissionError(msg: string | null): boolean {
+  if (!msg) return false;
+  const lower = msg.toLowerCase();
+  return lower.includes('permission') || lower.includes('notallowed') || lower.includes('denied');
+}
+
 export function Record() {
+  const navigate = useNavigate();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const [mode, setMode] = useState<'nmm' | 'isolated'>('nmm');
+  const [mode, setMode] = useState<RecordMode>('nmm');
   const [labels, setLabels] = useState<string[]>(FALLBACK_LABELS);
   const [phrases, setPhrases] = useState<ClinicalPhraseItem[]>([
     { id: 'cp-01', glosses: ['I', 'SICK', 'TODAY'], english: 'I am sick today.' },
   ]);
   const [selectedLabel, setSelectedLabel] = useState<string>('SICK');
   const [selectedPhraseId, setSelectedPhraseId] = useState<string>('cp-01');
+  const [selectedIslLabel, setSelectedIslLabel] = useState<string>('HELP');
   const [nmmCondition, setNmmCondition] = useState<NmmCondition>('statement');
   const [signerId, setSignerId] = useState<string>('signerA');
   const [consentGiven, setConsentGiven] = useState<boolean>(false);
+  const [consentError, setConsentError] = useState<string | undefined>(undefined);
 
   const [modelReady, setModelReady] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
-  const [phase, setPhase] = useState<'idle' | 'calibrating' | 'countdown' | 'recording' | 'saving'>('idle');
+  const [cameraNonce, setCameraNonce] = useState(0);
+  const [phase, setPhase] = useState<RecordPhase>('idle');
+  const [countdownNum, setCountdownNum] = useState<number>(3);
   const [capturedCount, setCapturedCount] = useState(0);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [nmmCounts, setNmmCounts] = useState<Record<string, number>>({});
   const [nmmSigners, setNmmSigners] = useState<string[]>([]);
   const [totalSamples, setTotalSamples] = useState(0);
   const [totalNmmSamples, setTotalNmmSamples] = useState(0);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [islCounts, setIslCounts] = useState<Record<string, number>>({});
+  const [totalIslSamples, setTotalIslSamples] = useState(0);
+  const [statusNotice, setStatusNotice] = useState<{ text: string; tone: 'success' | 'info' | 'warning' | 'error' } | null>(null);
 
   const [calibMean, setCalibMean] = useState<number[] | null>(null);
   const [calibStd, setCalibStd] = useState<number[] | null>(null);
@@ -66,6 +126,8 @@ export function Record() {
   const calibFramesRef = useRef<number[][]>([]);
   const selectedLabelRef = useRef(selectedLabel);
   selectedLabelRef.current = selectedLabel;
+  const selectedIslLabelRef = useRef(selectedIslLabel);
+  selectedIslLabelRef.current = selectedIslLabel;
   const selectedPhraseIdRef = useRef(selectedPhraseId);
   selectedPhraseIdRef.current = selectedPhraseId;
   const nmmConditionRef = useRef(nmmCondition);
@@ -83,9 +145,10 @@ export function Record() {
 
   const refreshStats = useCallback(async () => {
     try {
-      const [isoRes, nmmRes] = await Promise.all([
+      const [isoRes, nmmRes, islRes] = await Promise.all([
         fetch('/dataset/stats'),
         fetch('/dataset/nmm_stats'),
+        fetch('/dataset/isl_stats'),
       ]);
       if (isoRes.ok) {
         const data = (await isoRes.json()) as { counts: Record<string, number>; total: number };
@@ -101,6 +164,14 @@ export function Record() {
         setNmmCounts(data.counts ?? {});
         setTotalNmmSamples(data.total ?? 0);
         setNmmSigners(data.signers ?? []);
+      }
+      if (islRes.ok) {
+        const data = (await islRes.json()) as {
+          counts: Record<string, number>;
+          total: number;
+        };
+        setIslCounts(data.counts ?? {});
+        setTotalIslSamples(data.total ?? 0);
       }
     } catch {
       // ignore transient error
@@ -139,14 +210,60 @@ export function Record() {
           }),
         });
         if (!res.ok) {
-          setStatusMsg(`Save failed: ${await res.text()}`);
+          setStatusNotice({ text: `Could not save clip: ${await res.text()}`, tone: 'error' });
         } else {
           const data = (await res.json()) as { sign_label: string; label_count: number };
-          setStatusMsg(`Saved ${data.sign_label} sample (#${data.label_count})`);
+          setStatusNotice({
+            text: `Saved ${data.sign_label} clip (#${data.label_count}).`,
+            tone: 'success',
+          });
           await refreshStats();
         }
       } catch (err) {
-        setStatusMsg(err instanceof Error ? err.message : 'Save error');
+        setStatusNotice({
+          text: err instanceof Error ? err.message : 'Save error',
+          tone: 'error',
+        });
+      } finally {
+        setPhase('idle');
+        setCapturedCount(0);
+      }
+    },
+    [refreshStats]
+  );
+
+  const submitIslClip = useCallback(
+    async (frames: number[][]) => {
+      setPhase('saving');
+      try {
+        const res = await fetch('/dataset/save_isl', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sign_label: selectedIslLabelRef.current,
+            signer_id: signerIdRef.current.trim() || 'signerA',
+            frames,
+          }),
+        });
+        if (!res.ok) {
+          setStatusNotice({ text: `Could not save ISL clip: ${await res.text()}`, tone: 'error' });
+        } else {
+          const data = (await res.json()) as {
+            sign_label: string;
+            num_frames: number;
+            label_count: number;
+          };
+          setStatusNotice({
+            text: `Saved ISL ${data.sign_label} clip (${data.num_frames} frames, #${data.label_count}).`,
+            tone: 'success',
+          });
+          await refreshStats();
+        }
+      } catch (err) {
+        setStatusNotice({
+          text: err instanceof Error ? err.message : 'Save error',
+          tone: 'error',
+        });
       } finally {
         setPhase('idle');
         setCapturedCount(0);
@@ -178,7 +295,7 @@ export function Record() {
           }),
         });
         if (!res.ok) {
-          setStatusMsg(`NMM save failed: ${await res.text()}`);
+          setStatusNotice({ text: `Could not save clip: ${await res.text()}`, tone: 'error' });
         } else {
           const data = (await res.json()) as {
             condition: string;
@@ -186,13 +303,17 @@ export function Record() {
             num_frames: number;
             condition_count: number;
           };
-          setStatusMsg(
-            `Saved NMM ${data.condition} (${data.phrase_id}, ${data.num_frames} frames, total #${data.condition_count})`
-          );
+          setStatusNotice({
+            text: `Saved ${data.condition} clip (${data.phrase_id}, ${data.num_frames} frames, total #${data.condition_count}).`,
+            tone: 'success',
+          });
           await refreshStats();
         }
       } catch (err) {
-        setStatusMsg(err instanceof Error ? err.message : 'NMM save error');
+        setStatusNotice({
+          text: err instanceof Error ? err.message : 'Save error',
+          tone: 'error',
+        });
       } finally {
         setPhase('idle');
         setCapturedCount(0);
@@ -204,7 +325,10 @@ export function Record() {
   const finishCalibration = useCallback((frames: number[][]) => {
     const valid = frames.filter((f) => f.length >= 20 && f[19] > 0.5);
     if (valid.length < 10) {
-      setStatusMsg('Calibration failed: face not clearly visible. Look straight at the camera.');
+      setStatusNotice({
+        text: 'Calibration did not see your face clearly. Look straight at the camera in soft light and try again.',
+        tone: 'warning',
+      });
       setPhase('idle');
       setCapturedCount(0);
       return;
@@ -229,7 +353,10 @@ export function Record() {
 
     setCalibMean(mean);
     setCalibStd(std);
-    setStatusMsg(`Neutral baseline calibrated from ${valid.length} frames for ${signerIdRef.current}.`);
+    setStatusNotice({
+      text: `Neutral baseline saved from ${valid.length} frames for ${signerIdRef.current}.`,
+      tone: 'success',
+    });
     setPhase('idle');
     setCapturedCount(0);
   }, []);
@@ -243,6 +370,7 @@ export function Record() {
 
     async function setup() {
       try {
+        setCameraError(null);
         stream = await navigator.mediaDevices.getUserMedia({
           video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
           audio: false,
@@ -297,6 +425,17 @@ export function Record() {
                 phaseRef.current = 'saving';
                 void submitIsoClip(clip);
               }
+            } else if (modeRef.current === 'isl') {
+              // Basic ISL mode records the 144-d hand+pose vector (no face channel).
+              recordedFramesRef.current.push(res.features.slice(0, FEATURE_DIM_NO_FACE));
+              const count = recordedFramesRef.current.length;
+              setCapturedCount(count);
+              if (count >= TARGET_FRAMES) {
+                const clip = recordedFramesRef.current.slice(0, TARGET_FRAMES);
+                recordedFramesRef.current = [];
+                phaseRef.current = 'saving';
+                void submitIslClip(clip);
+              }
             } else {
               recordedNmmRef.current.push(res.nmmFeatures);
               const count = recordedNmmRef.current.length;
@@ -313,7 +452,7 @@ export function Record() {
         rafId = requestAnimationFrame(loop);
       } catch (err) {
         if (!cancelled) {
-          setCameraError(err instanceof Error ? err.message : 'Camera/MediaPipe error');
+          setCameraError(err instanceof Error ? err.message : 'Camera access error');
         }
       }
     }
@@ -325,27 +464,35 @@ export function Record() {
       extractor.close();
       stream?.getTracks().forEach((t) => t.stop());
     };
-  }, [finishCalibration, submitIsoClip, submitNmmClip]);
+  }, [finishCalibration, submitIsoClip, submitNmmClip, submitIslClip, cameraNonce]);
 
   const startCalibration = () => {
     if (!modelReady || phase !== 'idle') return;
     calibFramesRef.current = [];
     setCapturedCount(0);
-    setStatusMsg('Relax your face and look straight at the camera (3s)...');
+    setStatusNotice({
+      text: 'Relax your face and look straight at the camera for 3 seconds.',
+      tone: 'info',
+    });
     setPhase('calibrating');
   };
 
   const startRecording = () => {
     if (!modelReady || phase !== 'idle') return;
     if (mode === 'nmm' && !consentGiven) {
-      setStatusMsg('Please check the consent box before recording NMM features.');
+      setConsentError('Please confirm signer consent before recording expression clips.');
       return;
     }
+    setConsentError(undefined);
     recordedFramesRef.current = [];
     recordedNmmRef.current = [];
     setCapturedCount(0);
-    setStatusMsg(null);
+    setStatusNotice(null);
+    setCountdownNum(3);
     setPhase('countdown');
+
+    window.setTimeout(() => setCountdownNum(2), 340);
+    window.setTimeout(() => setCountdownNum(1), 680);
     window.setTimeout(() => setPhase('recording'), 1000);
   };
 
@@ -356,7 +503,10 @@ export function Record() {
     if (clip.length < 5) {
       setPhase('idle');
       setCapturedCount(0);
-      setStatusMsg('Clip too short (< 5 frames); discarded.');
+      setStatusNotice({
+        text: 'Clip was too short (under 5 frames) and was discarded.',
+        tone: 'warning',
+      });
       return;
     }
     void submitNmmClip(clip);
@@ -364,187 +514,169 @@ export function Record() {
 
   const activePhrase = phrases.find((p) => p.id === selectedPhraseId) ?? phrases[0];
 
+  const tileState: VideoTileState = cameraError
+    ? isPermissionError(cameraError)
+      ? 'permission_denied'
+      : 'error'
+    : modelReady
+      ? 'ready'
+      : 'loading';
+
+  const shellTone: StatusChipTone = cameraError
+    ? 'error'
+    : phase === 'recording'
+      ? 'warning'
+      : modelReady
+        ? 'connected'
+        : 'connecting';
+
+  const shellLabel = cameraError
+    ? 'Camera error'
+    : phase === 'recording'
+      ? 'Recording'
+      : phase === 'calibrating'
+        ? 'Calibrating'
+        : phase === 'saving'
+          ? 'Saving clip…'
+          : modelReady
+            ? 'Recorder ready'
+            : 'Preparing camera…';
+
   return (
-    <main style={{ maxWidth: '1100px', margin: '0 auto', padding: '24px 16px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-        <div>
-          <h1 style={{ fontSize: '22px', fontWeight: 700 }}>MED-04 Keypoint &amp; NMM Dataset Recorder</h1>
-          <p style={{ color: '#94a3b8', fontSize: '14px', marginTop: '4px' }}>
-            Stores numeric keypoints/blendshapes only (never face images). Separate from INCLUDE training.
-          </p>
-        </div>
-        <div style={{ display: 'flex', gap: '8px' }}>
-          <button
-            type="button"
-            onClick={() => setMode('nmm')}
-            style={{
-              padding: '8px 12px',
-              borderRadius: '8px',
-              border: '1px solid rgba(56, 189, 248, 0.4)',
-              background: mode === 'nmm' ? '#0284c7' : '#0f172a',
-              color: '#f8fafc',
-              fontSize: '13px',
-              fontWeight: 600,
-            }}
-          >
-            NMM Phrase Mode
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('isolated')}
-            style={{
-              padding: '8px 12px',
-              borderRadius: '8px',
-              border: '1px solid rgba(148, 163, 184, 0.25)',
-              background: mode === 'isolated' ? '#334155' : '#0f172a',
-              color: '#f8fafc',
-              fontSize: '13px',
-              fontWeight: 600,
-            }}
-          >
-            Isolated Sign Dev Tool
-          </button>
-          <Link
-            to="/"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '8px 14px',
-              borderRadius: '8px',
-              background: '#1e293b',
-              border: '1px solid rgba(148, 163, 184, 0.25)',
-              fontSize: '13px',
-            }}
-          >
-            <ArrowLeft size={15} /> Home
-          </Link>
-        </div>
-      </header>
-
-      {cameraError && (
-        <div style={{ padding: '12px', borderRadius: '10px', background: 'rgba(239, 68, 68, 0.15)', color: '#fecaca' }}>
-          {cameraError}
-        </div>
-      )}
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '18px' }}>
-        {/* Camera + Overlay */}
-        <div
-          style={{
-            position: 'relative',
-            borderRadius: '14px',
-            overflow: 'hidden',
-            background: '#020617',
-            border: phase === 'recording' ? '2px solid #ef4444' : phase === 'calibrating' ? '2px solid #38bdf8' : '1px solid rgba(148, 163, 184, 0.25)',
-            aspectRatio: '4 / 3',
-          }}
+    <AppShell
+      role="Recorder"
+      layout="cockpit"
+      connectionTone={shellTone}
+      connectionLabel={shellLabel}
+      headerActions={
+        <Button
+          variant="ghost"
+          icon={<ArrowLeft size={16} />}
+          onClick={() => navigate('/')}
         >
-          <video
-            ref={videoRef}
-            autoPlay
-            muted
-            playsInline
-            style={{ width: '100%', height: '100%', objectFit: 'cover', transform: 'scaleX(-1)', display: 'block' }}
-          />
-          <canvas
-            ref={canvasRef}
-            width={640}
-            height={480}
-            style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', transform: 'scaleX(-1)', pointerEvents: 'none' }}
-          />
-          <div
-            style={{
-              position: 'absolute',
-              top: '12px',
-              left: '12px',
-              padding: '5px 10px',
-              borderRadius: '999px',
-              background: 'rgba(2, 6, 23, 0.8)',
-              fontSize: '12px',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-            }}
+          Home
+        </Button>
+      }
+    >
+      <div className="ui-cockpit ui-cockpit--record">
+        {/* Left Stage: Studio Camera Monitor */}
+        <div className="ui-cockpit__stage">
+          <Card
+            padding="md"
+            title="Camera & Signing Frame"
+            subtitle="Stores numeric body and expression measurements only—never video or photos."
+            actions={
+              <StatusChip
+                tone={modelReady ? 'connected' : 'connecting'}
+                label={modelReady ? 'Tracking ready' : 'Loading tracking…'}
+              />
+            }
           >
-            <Cpu size={13} color={modelReady ? '#22c55e' : '#eab308'} />
-            <span>{modelReady ? 'MediaPipe GPU + Face Matrix Ready' : 'Loading MediaPipe GPU...'}</span>
-          </div>
-
-          {phase === 'calibrating' && (
-            <div
-              style={{
-                position: 'absolute',
-                bottom: '12px',
-                left: '12px',
-                right: '12px',
-                padding: '10px',
-                borderRadius: '10px',
-                background: 'rgba(2, 132, 199, 0.88)',
-                color: '#fff',
-                fontWeight: 700,
-                textAlign: 'center',
-              }}
+            <VideoTile
+              label="Signer Camera"
+              state={tileState}
+              errorDetail={cameraError ?? undefined}
+              onRetry={() => setCameraNonce((n) => n + 1)}
+              framingGuide={tileState === 'ready' && phase === 'idle'}
+              recording={phase === 'recording'}
+              overlayTopRight={
+                <Badge
+                  tone={
+                    phase === 'recording'
+                      ? 'danger'
+                      : phase === 'calibrating'
+                        ? 'info'
+                        : 'neutral'
+                  }
+                >
+                  <span className="mono-value">State: {phase}</span>
+                </Badge>
+              }
+              overlayBottom={
+                phase === 'calibrating' ? (
+                  <div
+                    style={{
+                      width: '100%',
+                      padding: 'var(--space-2) var(--space-3)',
+                      borderRadius: 'var(--radius-inner)',
+                      backgroundColor: 'var(--video-overlay-bg)',
+                      color: 'var(--video-fg)',
+                      fontWeight: 600,
+                      textAlign: 'center',
+                    }}
+                  >
+                    Look straight at the camera:{' '}
+                    <span className="mono-value">
+                      {capturedCount} / {CALIB_FRAMES}
+                    </span>
+                  </div>
+                ) : phase === 'recording' ? (
+                  <div
+                    style={{
+                      width: '100%',
+                      padding: 'var(--space-2) var(--space-3)',
+                      borderRadius: 'var(--radius-inner)',
+                      backgroundColor: 'var(--status-danger-fill)',
+                      color: 'var(--on-status-danger-fill)',
+                      fontWeight: 700,
+                      textAlign: 'center',
+                    }}
+                  >
+                    REC • {mode === 'nmm' ? `${activePhrase.id} (${nmmCondition})` : selectedLabel}:{' '}
+                    <span className="mono-value">{capturedCount} frames</span>
+                  </div>
+                ) : undefined
+              }
             >
-              Relax your face &amp; look at the camera: {capturedCount} / {CALIB_FRAMES}
-            </div>
-          )}
+              <video
+                ref={videoRef}
+                autoPlay
+                muted
+                playsInline
+                style={{ transform: 'scaleX(-1)' }}
+              />
+              <canvas
+                ref={canvasRef}
+                width={640}
+                height={480}
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  width: '100%',
+                  height: '100%',
+                  transform: 'scaleX(-1)',
+                  pointerEvents: 'none',
+                }}
+              />
 
-          {phase === 'countdown' && (
-            <div
-              style={{
-                position: 'absolute',
-                inset: 0,
-                background: 'rgba(2, 6, 23, 0.55)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: '36px',
-                fontWeight: 800,
-                color: '#facc15',
-              }}
-            >
-              Get Ready...
-            </div>
-          )}
-
-          {phase === 'recording' && (
-            <div
-              style={{
-                position: 'absolute',
-                bottom: '12px',
-                left: '12px',
-                right: '12px',
-                padding: '8px 12px',
-                borderRadius: '10px',
-                background: 'rgba(220, 38, 38, 0.85)',
-                color: '#fff',
-                fontWeight: 700,
-                fontSize: '14px',
-                textAlign: 'center',
-              }}
-            >
-              Recording {mode === 'nmm' ? `${activePhrase.id} (${nmmCondition})` : selectedLabel}: {capturedCount} frames
-            </div>
-          )}
+              {phase === 'countdown' && (
+                <div className="ui-record-countdown" role="status" aria-live="polite">
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'var(--space-2)' }}>
+                    <span>{countdownNum}</span>
+                    <span style={{ fontSize: 'var(--text-base)', fontWeight: 600 }}>
+                      Get ready to sign…
+                    </span>
+                  </div>
+                </div>
+              )}
+            </VideoTile>
+          </Card>
         </div>
 
-        {/* Controls */}
-        <section
-          style={{
-            padding: '18px',
-            borderRadius: '14px',
-            background: 'rgba(15, 23, 42, 0.88)',
-            border: '1px solid rgba(148, 163, 184, 0.2)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '12px',
-          }}
-        >
-          <label style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            <span style={{ fontSize: '13px', fontWeight: 600, color: '#cbd5e1' }}>Signer ID (for signer-independent split)</span>
-            <input
-              type="text"
+        {/* Right Stage: 4-Step Progressive Workflow Panel */}
+        <aside className="ui-cockpit__rail" aria-label="Recording workflow">
+          {statusNotice && (
+            <Toast
+              tone={statusNotice.tone}
+              message={statusNotice.text}
+              onDismiss={() => setStatusNotice(null)}
+            />
+          )}
+
+          {/* Step 1: Signer & Mode */}
+          <Card padding="md" title="01. Signer & Mode">
+            <InputField
+              label="Signer ID"
               value={signerId}
               onChange={(e) => {
                 setSignerId(e.target.value);
@@ -552,242 +684,234 @@ export function Record() {
                 setCalibStd(null);
               }}
               placeholder="signerA"
-              style={{
-                padding: '9px 12px',
-                borderRadius: '8px',
-                background: '#020617',
-                color: '#f8fafc',
-                border: '1px solid rgba(148, 163, 184, 0.3)',
-                fontSize: '14px',
-              }}
+              hint="Used to keep each signer's clips grouped cleanly."
             />
-          </label>
 
-          {mode === 'nmm' ? (
-            <>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <span style={{ fontSize: '13px', fontWeight: 600, color: '#cbd5e1' }}>Clinical Phrase (12 INCLUDE phrases)</span>
-                <select
+            <SegmentedControl
+              label="Recording Mode"
+              options={MODE_OPTIONS}
+              value={mode}
+              onChange={setMode}
+            />
+          </Card>
+
+          {/* Step 2: Phrase & Clip Type */}
+          <Card
+            padding="md"
+            title={
+              mode === 'nmm'
+                ? '02. Phrase & Expression Type'
+                : mode === 'isl'
+                  ? '02. Basic ISL Sign Label'
+                  : '02. Sign Label'
+            }
+          >
+            {mode === 'nmm' ? (
+              <>
+                <SelectField
+                  label="Clinical Phrase"
                   value={selectedPhraseId}
                   onChange={(e) => setSelectedPhraseId(e.target.value)}
-                  style={{
-                    padding: '9px 12px',
-                    borderRadius: '8px',
-                    background: '#020617',
-                    color: '#f8fafc',
-                    border: '1px solid rgba(148, 163, 184, 0.3)',
-                    fontSize: '14px',
-                  }}
-                >
-                  {phrases.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.id}: [{p.glosses.join(' ')}] — {p.english}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  options={phrases.map((p) => ({
+                    value: p.id,
+                    label: `${p.id}: [${p.glosses.join(' ')}] — ${p.english}`,
+                  }))}
+                />
 
-              <label style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <span style={{ fontSize: '13px', fontWeight: 600, color: '#cbd5e1' }}>NMM Condition</span>
-                <select
+                <SelectField
+                  label="Clip Expression Type"
                   value={nmmCondition}
                   onChange={(e) => setNmmCondition(e.target.value as NmmCondition)}
-                  style={{
-                    padding: '9px 12px',
-                    borderRadius: '8px',
-                    background: '#020617',
-                    color: '#f8fafc',
-                    border: '1px solid rgba(148, 163, 184, 0.3)',
-                    fontSize: '14px',
-                  }}
-                >
-                  {NMM_CONDITIONS.map((c) => (
-                    <option key={c.key} value={c.key}>
-                      {c.label} ({nmmCounts[c.key] ?? 0} clips) — {c.hint}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  options={NMM_CONDITIONS.map((c) => ({
+                    value: c.key,
+                    label: `${c.label} (${nmmCounts[c.key] ?? 0} clips) — ${c.hint}`,
+                  }))}
+                />
+              </>
+            ) : mode === 'isl' ? (
+              <>
+                <SelectField
+                  label="Basic ISL Sign"
+                  value={selectedIslLabel}
+                  onChange={(e) => setSelectedIslLabel(e.target.value)}
+                  options={ISL_TARGET_LABELS.map((lbl) => ({
+                    value: lbl,
+                    label: `${lbl} (${islCounts[lbl] ?? 0} clips)`,
+                  }))}
+                />
+                <p style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-tertiary)' }}>
+                  Records a 144-d hand + upper-body sequence (no face). Sign the gesture naturally
+                  for ~2s. Record 10-20 clips per sign, from more than one signer if possible.
+                </p>
+              </>
+            ) : (
+              <SelectField
+                label="Sign Label"
+                value={selectedLabel}
+                onChange={(e) => setSelectedLabel(e.target.value)}
+                options={labels.map((lbl) => ({
+                  value: lbl,
+                  label: `${lbl} (${counts[lbl] ?? 0} clips)`,
+                }))}
+              />
+            )}
+          </Card>
 
-              <button
-                type="button"
+          {/* Step 3: Consent & Baseline (NMM mode) */}
+          {mode === 'nmm' && (
+            <Card
+              padding="md"
+              state={!consentGiven ? 'selected' : 'default'}
+              title="03. Baseline & Signer Consent"
+            >
+              <Button
+                variant="secondary"
                 disabled={!modelReady || phase !== 'idle'}
                 onClick={startCalibration}
+                icon={calibMean ? <CheckCircle2 size={16} /> : <Smile size={16} />}
+              >
+                {calibMean
+                  ? 'Neutral Baseline Saved (Recalibrate 3s)'
+                  : 'Calibrate Neutral Baseline (3s)'}
+              </Button>
+
+              <CheckboxField
+                label="I consent to storing numeric facial expression and head-pose measurements (no video or photos) for research evaluation."
+                checked={consentGiven}
+                error={consentError}
+                onChange={(e) => {
+                  setConsentGiven(e.target.checked);
+                  if (e.target.checked) setConsentError(undefined);
+                }}
+              />
+            </Card>
+          )}
+
+          {/* Step 4: Record & Saved Clips */}
+          <Card
+            padding="md"
+            state={mode !== 'nmm' || consentGiven ? 'selected' : 'default'}
+            title={mode === 'nmm' ? '04. Record & Saved Clips' : '03. Record & Saved Clips'}
+          >
+            {mode === 'nmm' ? (
+              phase === 'recording' ? (
+                <Button
+                  variant="danger"
+                  size="lg"
+                  onClick={stopNmmRecording}
+                  icon={<Square size={18} />}
+                >
+                  Stop &amp; Save Clip ({capturedCount} frames)
+                </Button>
+              ) : (
+                <Button
+                  variant="primary"
+                  size="lg"
+                  loading={phase === 'saving'}
+                  disabled={!modelReady || phase !== 'idle' || !consentGiven}
+                  onClick={startRecording}
+                  icon={<Circle size={18} />}
+                >
+                  {phase === 'countdown'
+                    ? `Starting in ${countdownNum}…`
+                    : phase === 'saving'
+                      ? 'Saving clip…'
+                      : 'Start Recording (up to 6s)'}
+                </Button>
+              )
+            ) : (
+              <Button
+                variant={phase === 'recording' ? 'danger' : 'primary'}
+                size="lg"
+                loading={phase === 'saving'}
+                disabled={!modelReady || phase !== 'idle'}
+                onClick={startRecording}
+                icon={phase === 'recording' ? <Square size={18} /> : <Circle size={18} />}
+              >
+                {phase === 'idle'
+                  ? mode === 'isl'
+                    ? 'Record ~2s Sign Clip (30 frames)'
+                    : 'Record 2s Clip (30 frames)'
+                  : phase === 'countdown'
+                    ? `Starting in ${countdownNum}…`
+                    : phase === 'recording'
+                      ? `Recording (${capturedCount}/30)…`
+                      : 'Saving clip…'}
+              </Button>
+            )}
+
+            <div
+              style={{
+                paddingTop: 'var(--space-3)',
+                borderTop: '1px solid var(--border-subtle)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 'var(--space-2)',
+              }}
+            >
+              <div
                 style={{
-                  display: 'inline-flex',
+                  display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '8px',
-                  padding: '10px 14px',
-                  borderRadius: '8px',
-                  border: '1px solid rgba(56, 189, 248, 0.4)',
-                  background: calibMean ? 'rgba(34, 197, 94, 0.16)' : 'rgba(56, 189, 248, 0.14)',
-                  color: calibMean ? '#86efac' : '#7dd3fc',
-                  fontSize: '13px',
+                  justifyContent: 'space-between',
+                  gap: 'var(--space-2)',
+                  flexWrap: 'wrap',
+                  fontSize: 'var(--text-sm)',
                   fontWeight: 600,
                 }}
               >
-                <Smile size={15} />
-                {calibMean ? 'Neutral Face Calibrated (Re-calibrate 3s)' : 'Calibrate Neutral Face (3s)'}
-              </button>
-
-              <label
-                style={{
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: '8px',
-                  padding: '10px',
-                  borderRadius: '8px',
-                  background: 'rgba(2, 6, 23, 0.7)',
-                  border: '1px solid rgba(148, 163, 184, 0.25)',
-                  fontSize: '12px',
-                  color: '#cbd5e1',
-                  cursor: 'pointer',
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={consentGiven}
-                  onChange={(e) => setConsentGiven(e.target.checked)}
-                  style={{ marginTop: '2px' }}
-                />
-                <span>
-                  <ShieldCheck size={13} style={{ verticalAlign: 'middle', marginRight: '4px', color: '#34d399' }} />
-                  I consent to storing numeric facial blendshape &amp; head-pose feature arrays (no video/images) under{' '}
-                  <code>backend/data/nmm/</code> for NMM evaluation.
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+                  <Database size={16} aria-hidden="true" />
+                  <span>
+                    {mode === 'nmm'
+                      ? 'Saved Expression Clips'
+                      : mode === 'isl'
+                        ? 'Saved Basic ISL Clips'
+                        : 'Saved Single-Sign Clips'}
+                  </span>
                 </span>
-              </label>
+                <span className="mono-value tabular-nums">
+                  {mode === 'nmm'
+                    ? totalNmmSamples
+                    : mode === 'isl'
+                      ? totalIslSamples
+                      : totalSamples}{' '}
+                  total
+                </span>
+              </div>
 
-              {phase === 'recording' ? (
-                <button
-                  type="button"
-                  onClick={stopNmmRecording}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '8px',
-                    padding: '13px 16px',
-                    borderRadius: '10px',
-                    border: 'none',
-                    background: '#dc2626',
-                    color: '#ffffff',
-                    fontSize: '15px',
-                    fontWeight: 700,
-                  }}
-                >
-                  <Square size={16} /> Stop &amp; Save NMM Clip ({capturedCount} frames)
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={!modelReady || phase !== 'idle' || !consentGiven}
-                  onClick={startRecording}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '8px',
-                    padding: '13px 16px',
-                    borderRadius: '10px',
-                    border: 'none',
-                    background: '#0284c7',
-                    color: '#ffffff',
-                    fontSize: '15px',
-                    fontWeight: 700,
-                    opacity: !modelReady || phase !== 'idle' || !consentGiven ? 0.55 : 1,
-                  }}
-                >
-                  <Circle size={16} />
-                  {phase === 'countdown' ? 'Starting in 1s...' : phase === 'saving' ? 'Saving...' : 'Start NMM Recording (up to 6s)'}
-                </button>
+              {mode === 'nmm' && (
+                <>
+                  <p style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-tertiary)' }}>
+                    Signers: {nmmSigners.join(', ') || 'None yet'}
+                  </p>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+                    {NMM_CONDITIONS.map((c) => (
+                      <Badge key={c.key} tone="neutral">
+                        <span className="mono-value tabular-nums">
+                          {c.key}: {nmmCounts[c.key] ?? 0}
+                        </span>
+                      </Badge>
+                    ))}
+                  </div>
+                </>
               )}
-            </>
-          ) : (
-            <>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <span style={{ fontSize: '13px', fontWeight: 600, color: '#cbd5e1' }}>Sign Label</span>
-                <select
-                  value={selectedLabel}
-                  onChange={(e) => setSelectedLabel(e.target.value)}
-                  style={{
-                    padding: '10px 12px',
-                    borderRadius: '8px',
-                    background: '#020617',
-                    color: '#f8fafc',
-                    border: '1px solid rgba(148, 163, 184, 0.3)',
-                    fontSize: '15px',
-                  }}
-                >
-                  {labels.map((lbl) => (
-                    <option key={lbl} value={lbl}>
-                      {lbl} ({counts[lbl] ?? 0} samples)
-                    </option>
+
+              {mode === 'isl' && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+                  {ISL_TARGET_LABELS.map((lbl) => (
+                    <Badge key={lbl} tone={lbl === selectedIslLabel ? 'info' : 'neutral'}>
+                      <span className="mono-value tabular-nums">
+                        {lbl}: {islCounts[lbl] ?? 0}
+                      </span>
+                    </Badge>
                   ))}
-                </select>
-              </label>
-
-              <button
-                type="button"
-                disabled={!modelReady || phase !== 'idle'}
-                onClick={startRecording}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '8px',
-                  padding: '13px 16px',
-                  borderRadius: '10px',
-                  border: 'none',
-                  background: phase === 'recording' ? '#dc2626' : '#0284c7',
-                  color: '#ffffff',
-                  fontSize: '15px',
-                  fontWeight: 700,
-                  opacity: !modelReady || phase !== 'idle' ? 0.6 : 1,
-                }}
-              >
-                {phase === 'recording' ? <Square size={16} /> : <Circle size={16} />}
-                {phase === 'idle'
-                  ? 'Record 2s Clip (30 frames)'
-                  : phase === 'countdown'
-                    ? 'Starting in 1s...'
-                    : phase === 'recording'
-                      ? `Recording (${capturedCount}/30)...`
-                      : 'Saving .npy...'}
-              </button>
-            </>
-          )}
-
-          {statusMsg && (
-            <div style={{ padding: '10px 12px', borderRadius: '8px', background: 'rgba(34, 197, 94, 0.15)', color: '#86efac', fontSize: '13px' }}>
-              {statusMsg}
+                </div>
+              )}
             </div>
-          )}
-
-          <div style={{ borderTop: '1px solid rgba(148, 163, 184, 0.15)', paddingTop: '10px', fontSize: '12px', color: '#cbd5e1' }}>
-            {mode === 'nmm' ? (
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700, marginBottom: '6px' }}>
-                  <Database size={14} /> NMM Clips: {totalNmmSamples} | Signers: {nmmSigners.join(', ') || 'None yet'}
-                </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                  {Object.entries(nmmCounts).map(([c, cnt]) => (
-                    <span key={c} style={{ padding: '3px 8px', borderRadius: '6px', background: '#020617', border: '1px solid rgba(148,163,184,0.2)' }}>
-                      {c}: <strong>{cnt}</strong>
-                    </span>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700, marginBottom: '6px' }}>
-                  <Database size={14} /> Isolated Samples (Dev): {totalSamples}
-                </div>
-              </div>
-            )}
-          </div>
-        </section>
+          </Card>
+        </aside>
       </div>
-    </main>
+    </AppShell>
   );
 }

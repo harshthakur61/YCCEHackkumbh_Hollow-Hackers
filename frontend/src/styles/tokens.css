@@ -1,0 +1,175 @@
+/* ==========================================================================
+   MED-04 Design System Tokens — Swiss Tactile Clinical Cockpit
+   Color System: Sanzo Wada SW-281 (evolved bright clinical light theme)
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  /* --- Surfaces & Grounds --- */
+  --ground: #F2F6F9;
+  --ground-wash: radial-gradient(
+    ellipse 85% 42% at 50% 0%,
+    rgba(0, 87, 112, 0.045) 0%,
+    transparent 72%
+  );
+  --surface-1: #FFFFFF;
+  --surface-2: #EAF1F5;
+  --surface-3: rgba(255, 255, 255, 0.94);
+  --surface-hover: #E1EBF1;
+  --header-glass: rgba(255, 255, 255, 0.84);
+
+  /* --- Borders --- */
+  --border-subtle: rgba(15, 23, 42, 0.08);
+  --border-medium: #CBD5E1;
+  --border-strong: #64748B;
+
+  /* --- Ink Hierarchy (WCAG AA/AAA verified) --- */
+  --ink-primary: #0F172A;
+  --ink-secondary: #334155;
+  --ink-tertiary: #475569;
+
+  /* --- Clinical Accents (SW-281 Antwarp Blue & Surgical Teal) --- */
+  --accent-primary: #005770;
+  --accent-primary-hover: #00465B;
+  --accent-primary-active: #003848;
+  --accent-primary-wash: rgba(0, 87, 112, 0.08);
+  --accent-primary-rim: rgba(255, 255, 255, 0.22);
+  --on-accent-primary: #FFFFFF;
+
+  --accent-secondary: #006B64;
+  --accent-secondary-live: #0D9488;
+  --accent-secondary-hover: #005751;
+  --accent-secondary-wash: rgba(13, 148, 136, 0.14);
+  --on-accent-secondary: #FFFFFF;
+
+  --accent-info-bg: #E0F2FE;
+  --accent-info-ink: #075985;
+  --accent-info-border: #7DD3FC;
+
+  /* --- Semantic Status Tokens --- */
+  --status-success-ink: #166534;
+  --status-success-bg: #DCFCE7;
+  --status-success-border: #86EFAC;
+
+  --status-warning-ink: #92400E;
+  --status-warning-bg: #FFFBEB;
+  --status-warning-border: #FDE68A;
+  --status-warning-bar: #F59E0B;
+  --status-warning-fill: #92400E;
+  --status-warning-fill-hover: #78350F;
+  --on-status-warning-fill: #FFFFFF;
+
+  --status-danger-ink: #B91C1C;
+  --status-danger-bg: #FEF2F2;
+  --status-danger-border: #FCA5A5;
+  --status-danger-fill: #DC2626;
+  --status-danger-fill-hover: #B91C1C;
+  --status-danger-wash: rgba(220, 38, 38, 0.16);
+  --on-status-danger-fill: #FFFFFF;
+
+  /* --- OLED Live Caption Theatre (WCAG AAA >= 7:1) --- */
+  --caption-bg: #090F1A;
+  --caption-border: rgba(255, 255, 255, 0.10);
+  --caption-fg: #FFFFFF;
+  --caption-interim: #FDE047;
+
+  /* --- Studio Video Frame & Floating Glass Dock Tokens --- */
+  --video-bg: #0F172A;
+  --video-fg: #F8FAFC;
+  --video-muted: #CBD5E1;
+  --video-border: rgba(255, 255, 255, 0.12);
+  --video-overlay-bg: rgba(15, 23, 42, 0.72);
+  --video-dock-bg: rgba(15, 23, 42, 0.82);
+  --video-dock-border: rgba(255, 255, 255, 0.14);
+  --video-guide-stroke: rgba(255, 255, 255, 0.78);
+  --backdrop-scrim: rgba(15, 23, 42, 0.52);
+
+  /* --- Focus Ring --- */
+  --focus-ring-color: #005770;
+  --focus-ring-offset: #FFFFFF;
+
+  /* --- Typography Families --- */
+  --font-display: 'Space Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* --- Type Scale --- */
+  --text-xs: 12px;
+  --text-sm: 14px;
+  --text-base: 16px;
+  --text-lg: 18px;
+  --text-xl: 20px;
+  --text-2xl: 24px;
+  --text-3xl: 30px;
+  --text-4xl: 36px;
+  --text-hero: clamp(32px, 3vw, 44px);
+
+  --leading-tight: 1.15;
+  --leading-snug: 1.35;
+  --leading-normal: 1.55;
+
+  /* --- 8pt Spacing Scale --- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* --- Concentric Radii --- */
+  --radius-video: 20px;
+  --radius-card: 16px;
+  --radius-control: 10px;
+  --radius-inner: 8px;
+  --radius-pill: 9999px;
+
+  /* --- Ambient Two-Layer Shadows --- */
+  --shadow-0: none;
+  --shadow-1: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-2: 0 1px 2px rgba(15, 23, 42, 0.04), 0 12px 32px -12px rgba(15, 23, 42, 0.08);
+  --shadow-3: 0 2px 6px rgba(15, 23, 42, 0.05), 0 16px 36px -12px rgba(15, 23, 42, 0.12);
+  --shadow-4: 0 8px 24px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.08);
+  --shadow-btn-primary: inset 0 1px 0 var(--accent-primary-rim), 0 2px 6px rgba(0, 87, 112, 0.22);
+
+  /* --- Motion Tokens --- */
+  --ease-out-ui: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --dur-micro: 150ms;
+  --dur-ui: 180ms;
+
+  /* --- Layout Constraints --- */
+  --header-height: 60px;
+  --container-max: 1680px;
+  --touch-min: 44px;
+  --touch-lg: 48px;
+  --z-header: 30;
+  --z-overlay: 40;
+  --z-drawer: 50;
+  --z-modal: 60;
+}
+
+/* High-contrast keyboard focus ring across all interactive elements */
+:focus-visible {
+  outline: 3px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
+/* Respect reduced motion preferences globally */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-micro: 0ms;
+    --dur-ui: 0ms;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

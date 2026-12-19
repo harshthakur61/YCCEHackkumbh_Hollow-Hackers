@@ -21,6 +21,7 @@ from config import (
     EMA_STEPS,
     END_SILENCE_MS,
     FEATURE_DIM_WITH_FACE,
+    MAX_PHRASE_GLOSSES,
     MIN_EMIT_CONFIDENCE,
     MOTION_ACTIVE_THRESHOLD,
     STRIDE,
@@ -33,6 +34,22 @@ CLINICAL_MODEL_PATH = MODELS_DIR / "clinical_gru.pt"
 LABEL_MAP_PATH = MODELS_DIR / "label_map.json"
 DEFAULT_MODEL_PATH = MODELS_DIR / "isl_temporal.pt"
 VOCAB_PATH = Path(__file__).resolve().parent.parent / "assets" / "clinical_vocabulary.json"
+
+# Rapid custom ISL vocabulary (recorded locally) + the basic signs we target.
+CUSTOM_ISL_MODEL_PATH = MODELS_DIR / "isl_custom_gru.pt"
+CUSTOM_ISL_LABEL_MAP_PATH = MODELS_DIR / "label_map_custom.json"
+ISL_TARGET_SIGNS = [
+    "YES",
+    "NO",
+    "HELP",
+    "PAIN",
+    "WATER",
+    "FOOD",
+    "DOCTOR",
+    "MEDICINE",
+    "FEVER",
+    "THANKYOU",
+]
 
 
 def set_deterministic_seed(seed: int = 42) -> None:
@@ -108,10 +125,17 @@ class RecognitionOutput:
     t_model_start: float | None = None
     t_model_end: float | None = None
     t_gloss_emit: float | None = None
+    top3: list[tuple[str, float]] | None = None
 
 
 class ContinuousISLRecognizer:
-    """Sliding-window streaming ISL recognizer with AGREE_N agreement & END_SILENCE_MS."""
+    """Continuous sliding-window streaming ISL recognizer.
+
+    Signs are emitted the moment they are confirmed (AGREE_N agreement) while the
+    signer keeps moving, so interpretation + speech stream out continuously.
+    END_SILENCE_MS now only bounds the running sequence: it resets once the signer
+    settles (hands lowered or low motion) or the sequence reaches MAX_PHRASE_GLOSSES.
+    """
 
     def __init__(
         self,
@@ -124,6 +148,7 @@ class ContinuousISLRecognizer:
         motion_active_threshold: float = MOTION_ACTIVE_THRESHOLD,
         min_emit_confidence: float = MIN_EMIT_CONFIDENCE,
         ema_alpha: float = EMA_ALPHA,
+        max_phrase_glosses: int = MAX_PHRASE_GLOSSES,
         expected_input_dim: int | None = None,
         model_path: Path = CLINICAL_MODEL_PATH,
         label_map_path: Path = LABEL_MAP_PATH,
@@ -138,8 +163,10 @@ class ContinuousISLRecognizer:
         self.motion_active_threshold = motion_active_threshold
         self.min_emit_confidence = min_emit_confidence
         self.ema_alpha = ema_alpha
+        self.max_phrase_glosses = max(1, max_phrase_glosses)
         self.checkpoint_loaded = False
         self.input_dim = expected_input_dim or FEATURE_DIM
+        self.model_name: str = model_path.name
 
         if model_path.exists() and label_map_path.exists():
             label_data = json.loads(label_map_path.read_text(encoding="utf-8"))
@@ -271,38 +298,37 @@ class ContinuousISLRecognizer:
         self.buffer.append(feat)
 
         hands_visible = self._hands_present(feat)
-        is_active = hands_visible and motion >= self.motion_active_threshold
 
-        if not is_active:
-            # Hands returned to rest: allow repeated sign on next active segment
-            self.last_emitted_gloss = None
+        if not hands_visible:
+            # Hands lowered out of view: clear agreement and count toward phrase-end silence
             self.recent_preds.clear()
             self.stride_counter = 0
 
             if self.idle_start_ts_ms is None:
                 self.idle_start_ts_ms = frame_timestamp_ms
             idle_elapsed = frame_timestamp_ms - self.idle_start_ts_ms
+            if idle_elapsed >= 150:
+                self.last_emitted_gloss = None
 
-            if self.phrase_glosses and idle_elapsed >= self.end_silence_ms:
-                return self._flush_phrase(frame_timestamp_ms, motion)
+            if idle_elapsed >= self.end_silence_ms:
+                self._reset_utterance()
 
             return RecognitionOutput(
                 state="no_sign" if not self.phrase_glosses else "signing",
                 gloss="NO_SIGN",
-                confidence=1.0 if not hands_visible else 0.0,
+                confidence=1.0,
                 phrase_glosses=list(self.phrase_glosses),
                 inference_ms=0.0,
                 motion_energy=motion,
                 gesture_end_ts_ms=frame_timestamp_ms,
             )
 
-        # Active signing
-        self.idle_start_ts_ms = None
+        # Hands are visible: run sliding-window model every STRIDE frames even if a sign is held steady
         self.stride_counter += 1
 
         if self.stride_counter < self.stride or len(self.buffer) < min(8, self.window_size):
             return RecognitionOutput(
-                state="signing",
+                state="signing" if self.phrase_glosses else "no_sign",
                 gloss=self.last_emitted_gloss or "NO_SIGN",
                 confidence=0.0,
                 phrase_glosses=list(self.phrase_glosses),
@@ -313,10 +339,22 @@ class ContinuousISLRecognizer:
 
         self.stride_counter = 0
         win = list(self.buffer)[-self.window_size :]
-        gloss, conf, inf_ms, _ = self.infer_window(win, apply_smoothing=True)
+        gloss, conf, inf_ms, top3 = self.infer_window(win, apply_smoothing=True)
 
         if gloss == "NO_SIGN" or conf < self.min_emit_confidence:
             self.recent_preds.clear()
+            # Only treat as silence if hands are also relatively still or model predicts NO_SIGN
+            if gloss == "NO_SIGN" or motion < self.motion_active_threshold:
+                if self.idle_start_ts_ms is None:
+                    self.idle_start_ts_ms = frame_timestamp_ms
+                idle_elapsed = frame_timestamp_ms - self.idle_start_ts_ms
+                if idle_elapsed >= 150:
+                    self.last_emitted_gloss = None
+                if idle_elapsed >= self.end_silence_ms:
+                    self._reset_utterance()
+            else:
+                self.idle_start_ts_ms = None
+
             return RecognitionOutput(
                 state="no_sign" if not self.phrase_glosses else "signing",
                 gloss="NO_SIGN",
@@ -325,17 +363,27 @@ class ContinuousISLRecognizer:
                 inference_ms=inf_ms,
                 motion_energy=motion,
                 gesture_end_ts_ms=frame_timestamp_ms,
+                top3=top3,
             )
 
+        self.idle_start_ts_ms = None
         self.recent_preds.append(gloss)
+        emitted = False
         if (
             len(self.recent_preds) == self.agree_n
             and len(set(self.recent_preds)) == 1
         ):
+            prev_count = len(self.phrase_glosses)
             self._record_gloss(gloss, conf, frame_timestamp_ms)
+            emitted = len(self.phrase_glosses) > prev_count
 
-        if len(self.phrase_glosses) >= 5:
-            return self._flush_phrase(frame_timestamp_ms, motion, inf_ms)
+        if emitted:
+            # Stream each confirmed sign out immediately, then keep the running
+            # sequence so interpretation/speech continue while the signer moves.
+            out = self._emit_sign(gloss, conf, frame_timestamp_ms, motion, inf_ms, top3)
+            if len(self.phrase_glosses) >= self.max_phrase_glosses:
+                self._reset_utterance()
+            return out
 
         return RecognitionOutput(
             state="signing",
@@ -345,6 +393,7 @@ class ContinuousISLRecognizer:
             inference_ms=inf_ms,
             motion_energy=motion,
             gesture_end_ts_ms=frame_timestamp_ms,
+            top3=top3,
         )
 
     def _record_gloss(self, gloss: str, conf: float, timestamp_ms: int) -> None:
@@ -362,30 +411,46 @@ class ContinuousISLRecognizer:
         self.phrase_glosses.append(gloss)
         self.phrase_confidences.append(conf)
 
-    def _flush_phrase(
-        self, frame_timestamp_ms: int, motion: float, inf_ms: float = 0.0
+    def _emit_sign(
+        self,
+        gloss: str,
+        conf: float,
+        timestamp_ms: int,
+        motion: float,
+        inf_ms: float = 0.0,
+        top3: list[tuple[str, float]] | None = None,
     ) -> RecognitionOutput:
-        glosses = list(self.phrase_glosses)
-        mean_conf = (
-            float(np.mean(self.phrase_confidences))
-            if self.phrase_confidences
-            else 0.0
-        )
-        self.phrase_glosses.clear()
-        self.phrase_confidences.clear()
-        self.recent_preds.clear()
-        self.last_emitted_gloss = None
-        self.idle_start_ts_ms = None
-        self.stride_counter = 0
+        """Emit the just-confirmed sign immediately, keeping the running sequence.
+
+        Unlike the old silence-based flush, this fires the moment a sign is
+        confirmed so interpretation + speech stream out continuously while the
+        signer keeps moving. The running sequence is retained (and surfaced via
+        `phrase_glosses`) for the live subtitle; consumers speak only the newly
+        appended sign so the growing phrase is never repeated.
+        """
         return RecognitionOutput(
             state="phrase_ready",
-            gloss=glosses[-1] if glosses else "NO_SIGN",
-            confidence=mean_conf,
-            phrase_glosses=glosses,
+            gloss=gloss,
+            confidence=conf,
+            phrase_glosses=list(self.phrase_glosses),
             inference_ms=inf_ms,
             motion_energy=motion,
-            gesture_end_ts_ms=frame_timestamp_ms,
+            gesture_end_ts_ms=timestamp_ms,
             t_model_start=self.last_t_model_start,
             t_model_end=self.last_t_model_end,
             t_gloss_emit=self.last_t_gloss_emit,
+            top3=top3,
         )
+
+    def _reset_utterance(self) -> None:
+        """Drop the running sequence (bounds memory) without emitting anything.
+
+        Called once the signer settles past END_SILENCE_MS or the sequence reaches
+        MAX_PHRASE_GLOSSES. `last_emitted_gloss` is intentionally preserved so a
+        held sign is not re-emitted immediately after a reset.
+        """
+        self.phrase_glosses.clear()
+        self.phrase_confidences.clear()
+        self.recent_preds.clear()
+        self.idle_start_ts_ms = None
+        self.stride_counter = 0

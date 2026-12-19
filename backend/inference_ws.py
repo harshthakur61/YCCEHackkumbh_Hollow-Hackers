@@ -8,6 +8,7 @@ import logging
 import struct
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -15,22 +16,81 @@ from fastapi import WebSocket, WebSocketDisconnect
 
 from clinical import reconstruct_clinical_english
 from confidence import gate_prediction
-from recognition import MODELS_DIR, ContinuousISLRecognizer
+from recognition import (
+    CUSTOM_ISL_LABEL_MAP_PATH,
+    CUSTOM_ISL_MODEL_PATH,
+    ISL_TARGET_SIGNS,
+    MODELS_DIR,
+    ContinuousISLRecognizer,
+)
 
 logger = logging.getLogger("med04.inference_ws")
 
 
-def _create_live_recognizer() -> ContinuousISLRecognizer:
-    """Prefer the 144-dim hands+pose model when available (no face tracking needed)."""
+def _select_model_paths() -> tuple[Path, Path, int | None, str]:
+    """Pick the recognition checkpoint.
+
+    Priority: locally-trained custom ISL model -> 23-class clinical 144-dim ->
+    263-class INCLUDE 144-dim -> 263-class 152-dim fallback.
+    """
+    if CUSTOM_ISL_MODEL_PATH.exists() and CUSTOM_ISL_LABEL_MAP_PATH.exists():
+        return CUSTOM_ISL_MODEL_PATH, CUSTOM_ISL_LABEL_MAP_PATH, 144, "custom_isl"
+    c144 = MODELS_DIR / "clinical_gru_only_144.pt"
+    lc144 = MODELS_DIR / "label_map_clinical_144.json"
+    if c144.exists() and lc144.exists():
+        return c144, lc144, 144, "clinical_only_144"
     m144 = MODELS_DIR / "clinical_gru_144.pt"
     l144 = MODELS_DIR / "label_map_144.json"
     if m144.exists() and l144.exists():
-        return ContinuousISLRecognizer(
-            expected_input_dim=144,
-            model_path=m144,
-            label_map_path=l144,
-        )
-    return ContinuousISLRecognizer()
+        return m144, l144, 144, "include_263_144"
+    return MODELS_DIR / "clinical_gru.pt", MODELS_DIR / "label_map.json", 152, "include_263_152"
+
+
+def _create_live_recognizer() -> ContinuousISLRecognizer:
+    """Build a recognizer for the best available checkpoint."""
+    model_path, label_map_path, dim, _name = _select_model_paths()
+    return ContinuousISLRecognizer(
+        expected_input_dim=dim,
+        model_path=model_path,
+        label_map_path=label_map_path,
+    )
+
+
+def build_isl_status() -> dict[str, Any]:
+    """Report which basic ISL signs the live model can actually recognize."""
+    model_path, label_map_path, _dim, name = _select_model_paths()
+    try:
+        rec = _create_live_recognizer()
+    except Exception as exc:  # pragma: no cover - surfaced to the client, never swallowed
+        logger.exception("Failed to load live recognizer for /api/isl_status: %s", exc)
+        return {
+            "status": "error",
+            "error": str(exc),
+            "model": name,
+            "model_file": model_path.name,
+            "target_signs": {s: False for s in ISL_TARGET_SIGNS},
+            "supported_target_signs": [],
+            "missing_target_signs": list(ISL_TARGET_SIGNS),
+        }
+
+    vocab = list(rec.vocab)
+    vocab_set = set(vocab)
+    supported = {s: (s in vocab_set) for s in ISL_TARGET_SIGNS}
+    return {
+        "status": "ok",
+        "model": name,
+        "model_file": model_path.name,
+        "label_map_file": label_map_path.name,
+        "checkpoint_loaded": rec.checkpoint_loaded,
+        "feature_dim": rec.input_dim,
+        "window_length": rec.window_size,
+        "vocab_size": len(vocab),
+        "supported_signs": vocab,
+        "target_signs": supported,
+        "supported_target_signs": [s for s in ISL_TARGET_SIGNS if supported[s]],
+        "missing_target_signs": [s for s in ISL_TARGET_SIGNS if not supported[s]],
+        "custom_model_present": CUSTOM_ISL_MODEL_PATH.exists(),
+    }
 
 
 @dataclass
@@ -41,6 +101,9 @@ class InferenceRoom:
     last_frame_id: int = 0
     last_frame_timestamps: dict[str, float] = field(default_factory=dict)
     last_broadcast_glosses: list[str] = field(default_factory=list)
+    # Number of running-sequence glosses already turned into a spoken sentence so
+    # continuous emission speaks only the newly confirmed sign, not the whole phrase.
+    last_spoken_count: int = 0
 
 
 class InferenceHub:
@@ -301,8 +364,19 @@ async def inference_endpoint(
                     )
 
                 if rec.state == "phrase_ready" and rec.phrase_glosses:
-                    sentence = reconstruct_clinical_english(rec.phrase_glosses)
+                    # Continuous emission: the recognizer keeps the running sequence
+                    # for the live subtitle, but we speak only the newly confirmed
+                    # sign(s) here so a growing phrase is not repeated aloud.
+                    total = len(rec.phrase_glosses)
+                    if total < room.last_spoken_count:
+                        room.last_spoken_count = 0
+                    new_glosses = rec.phrase_glosses[room.last_spoken_count:]
+                    if not new_glosses:
+                        continue
+
+                    sentence = reconstruct_clinical_english(new_glosses)
                     gated = gate_prediction(rec.confidence, sentence)
+                    room.last_spoken_count = total
                     t_clinical_done = time.time() * 1000.0
                     latency_ms = max(0, int(t_clinical_done - rec.gesture_end_ts_ms))
                     timestamps = {
@@ -317,9 +391,15 @@ async def inference_endpoint(
                         "frame_id": room.last_frame_id,
                         "timestamps": timestamps,
                         "glosses": rec.phrase_glosses,
+                        "sign": rec.gloss,
                         "sentence": gated.sentence,
                         "confidence": round(gated.effective_confidence, 3),
                         "status": gated.status,
+                        "should_tts": gated.should_tts,
+                        "top3": [
+                            {"sign": s, "confidence": round(c, 3)} for s, c in (rec.top3 or [])
+                        ],
+                        "model": room.recognizer.model_name,
                         "latency_ms": latency_ms,
                         "timestamp": int(t_clinical_done),
                     }
@@ -339,6 +419,7 @@ async def inference_endpoint(
 
             elif msg_type == "reset_recognizer":
                 room.recognizer.reset()
+                room.last_spoken_count = 0
                 await websocket.send_text(json.dumps({"type": "recognizer_reset"}))
 
     except WebSocketDisconnect:

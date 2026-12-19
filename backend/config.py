@@ -3,8 +3,14 @@
 STRIDE = 3
 WINDOW = 24
 AGREE_N = 2
-COOLDOWN_MS = 450
-END_SILENCE_MS = 550
+COOLDOWN_MS = 1000
+END_SILENCE_MS = 1100
+
+# Continuous (streaming) emission: as soon as a new sign is confirmed it is
+# emitted while the signer keeps moving, instead of waiting for END_SILENCE_MS of
+# stillness. The running sequence resets once it reaches this length so a long
+# signing session stays bounded.
+MAX_PHRASE_GLOSSES = 12
 
 MOTION_ACTIVE_THRESHOLD = 0.015
 MIN_EMIT_CONFIDENCE = 0.45

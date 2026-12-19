@@ -17,6 +17,53 @@ REL_DAYS = {"TODAY", "YESTERDAY", "TOMORROW"}
 PLACES = {"HOSPITAL", "HOME", "HOUSE", "SCHOOL", "OFFICE"}
 WH_WORDS = {"WHO", "WHAT", "WHERE", "WHEN", "WHY", "WHICH", "HOWAREYOU"}
 
+# Basic single-sign ISL glosses with a fixed clinical-English rendering.
+# Applied only when a recognised phrase is composed solely of these glosses so
+# that the original sign meaning and sign order are preserved.
+BASIC_ISL_SENTENCES: dict[str, str] = {
+    "YES": "Yes.",
+    "NO": "No.",
+    "HELP": "I need help.",
+    "PAIN": "I have pain.",
+    "WATER": "I need water.",
+    "FOOD": "I need food.",
+    "DOCTOR": "I need a doctor.",
+    "MEDICINE": "I need medicine.",
+    "FEVER": "I have fever.",
+    "THANKYOU": "Thank you.",
+}
+
+
+# Subject pronouns already implied by BASIC_ISL_SENTENCES (e.g. "I have pain.").
+_BASIC_ISL_FILLERS = {"I", "ME", "MY", "MINE", "MYSELF"}
+
+
+def _render_basic_isl(cleaned: list[str]) -> str:
+    """Render a phrase made up only of basic ISL signs, preserving sign order."""
+    if not cleaned:
+        return ""
+    if len(cleaned) == 1:
+        return BASIC_ISL_SENTENCES.get(cleaned[0], "")
+    if all(g in BASIC_ISL_SENTENCES for g in cleaned):
+        rendered: list[str] = []
+        for g in cleaned:
+            sentence = BASIC_ISL_SENTENCES[g]
+            if sentence not in rendered:
+                rendered.append(sentence)
+        return " ".join(rendered)
+    # Drop a leading filler pronoun that the basic sentence already implies,
+    # e.g. ["I", "PAIN"] -> "I have pain." (meaning preserved, not dropped).
+    if cleaned[0] in _BASIC_ISL_FILLERS:
+        rest = cleaned[1:]
+        if rest and all(g in BASIC_ISL_SENTENCES for g in rest):
+            rendered = []
+            for g in rest:
+                sentence = BASIC_ISL_SENTENCES[g]
+                if sentence not in rendered:
+                    rendered.append(sentence)
+            return " ".join(rendered)
+    return ""
+
 
 def _format_time_phrase(tokens: list[str]) -> str:
     rel = [t for t in tokens if t in REL_DAYS]
@@ -122,8 +169,8 @@ def reconstruct_clinical_english(
     is_past = "YESTERDAY" in gloss_set
     has_duration = any(w in gloss_set for w in WEEKDAYS) and "TODAY" in gloss_set
 
-    statement = ""
-    if "THANKYOU" in gloss_set:
+    statement = _render_basic_isl(cleaned)
+    if not statement and "THANKYOU" in gloss_set:
         prefix = "Thank you doctor" if "DOCTOR" in gloss_set else "Thank you"
         rest = [g for g in cleaned if g not in {"THANKYOU", "DOCTOR"}]
         if not rest:
@@ -135,7 +182,7 @@ def reconstruct_clinical_english(
                 statement = f"{prefix}, the medicine {copula} {' and '.join(adjs)}."
         if not statement:
             statement = f"{prefix}, {' '.join(g.lower() for g in rest)}."
-    else:
+    elif not statement:
         subj_pronouns = [g for g in cleaned if g in PRONOUNS]
         family_nouns = [g for g in cleaned if g in FAMILY_NOUNS]
         age_mods = [g.lower() for g in cleaned if g in AGE_MODIFIERS]

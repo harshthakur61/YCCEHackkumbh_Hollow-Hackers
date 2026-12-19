@@ -37,16 +37,25 @@ export interface FrameTimestamps {
   t_tts_start?: number;
 }
 
+export interface Top3Prediction {
+  sign: string;
+  confidence: number;
+}
+
 export interface IslPredictionPayload {
   type: 'isl_prediction';
   frame_id?: number;
   timestamps?: FrameTimestamps;
   glosses: string[];
   raw_glosses?: string[];
+  sign?: string;
   statement_sentence?: string;
   sentence: string;
   confidence: number;
   status: PredictionStatus;
+  should_tts?: boolean;
+  top3?: Top3Prediction[];
+  model?: string;
   nmm?: NmmTag[];
   face_quality?: FaceQuality;
   latency_ms: number;

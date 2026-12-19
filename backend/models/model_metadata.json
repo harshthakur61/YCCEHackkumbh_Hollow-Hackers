@@ -6,16 +6,16 @@
   "dataset": "AI4Bharat INCLUDE (Zenodo 4010759, CC BY-NC-SA 4.0) + train NO_SIGN transitions",
   "manifest_sha256": "0868c9948442334b44dd9a6ccab8431baac0b6e433bf16b5f240d0b383c294d6",
   "split_sizes": {
-    "train": 3296,
-    "val": 372
+    "train": 468,
+    "val": 57
   },
-  "num_classes": 263,
+  "num_classes": 23,
   "best_hparams": {
     "lr": 0.0015,
     "weight_decay": 0.0001,
     "dropout": 0.25
   },
-  "dev_top1": 0.7903,
-  "dev_top3": 0.9247,
-  "trained_at_utc": "2026-12-18T18:00:25.972963+00:00"
+  "dev_top1": 0.8421,
+  "dev_top3": 0.8947,
+  "trained_at_utc": "2026-12-18T20:52:40.262717+00:00"
 }

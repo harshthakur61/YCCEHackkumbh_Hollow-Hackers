@@ -3,14 +3,20 @@ import {
   AlertTriangle,
   CheckCircle2,
   HelpCircle,
+  MessageCircle,
   Mic,
   MicOff,
   RotateCcw,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { IslPredictionPayload } from '../services/inferenceWs';
+import {
+  IslPredictionPayload,
+  NmmTag,
+  NmmTagType,
+} from '../services/inferenceWs';
 import { speakClinicalText } from '../services/speech';
+import { Badge, Button, Card, StatusChip, Toast, type BadgeTone } from './ui';
 
 interface DoctorPanelProps {
   activeGlosses: string[];
@@ -27,6 +33,33 @@ interface DoctorPanelProps {
   onToggleStt: () => void;
 }
 
+const NMM_LABELS: Record<NmmTagType, string> = {
+  yn_question: 'Question',
+  wh_question: 'Question',
+  negation: 'Negation',
+  emphasis: 'Emphasis',
+  affirmation: 'Affirmation',
+};
+
+function formatTime(ts: number): string {
+  try {
+    return new Date(ts).toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
+
+function nmmBadgeTone(tag: NmmTag): BadgeTone {
+  if (tag.possible) return 'warning';
+  if (tag.type === 'negation') return 'danger';
+  if (tag.type === 'affirmation') return 'success';
+  return 'info';
+}
+
 export function DoctorPanel({
   activeGlosses,
   latestPrediction,
@@ -41,170 +74,258 @@ export function DoctorPanel({
   doctorTranscript,
   onToggleStt,
 }: DoctorPanelProps) {
-  const [confirmedTimestamp, setConfirmedTimestamp] = useState<number | null>(null);
+  const [confirmedTimestamps, setConfirmedTimestamps] = useState<Record<number, boolean>>({});
+  const [repeatSentTimestamp, setRepeatSentTimestamp] = useState<number | null>(null);
 
-  const badgeStyle = (status: IslPredictionPayload['status']) => {
-    if (status === 'confirmed_auto') {
+  const needsSafetyConfirmation = (pred: IslPredictionPayload): boolean => {
+    const hasPossibleNmm = Boolean(pred.nmm?.some((t) => t.possible));
+    return (
+      pred.confidence < 0.45 ||
+      pred.status === 'needs_confirmation' ||
+      pred.status === 'unknown' ||
+      hasPossibleNmm
+    );
+  };
+
+  const statusBadgeFor = (pred: IslPredictionPayload) => {
+    const confirmed =
+      pred.status === 'confirmed_auto' || Boolean(confirmedTimestamps[pred.timestamp]);
+    if (confirmed && !pred.nmm?.some((t) => t.possible)) {
       return {
-        bg: 'rgba(34, 197, 94, 0.15)',
-        border: 'rgba(34, 197, 94, 0.45)',
-        color: '#4ade80',
-        label: 'Confirmed Auto (>= 0.80)',
+        tone: 'success' as const,
+        icon: <CheckCircle2 size={14} />,
+        label: 'Confirmed',
       };
     }
-    if (status === 'needs_confirmation') {
+    if (pred.confidence < 0.45 || pred.status === 'unknown' || pred.nmm?.some((t) => t.possible)) {
       return {
-        bg: 'rgba(234, 179, 8, 0.15)',
-        border: 'rgba(234, 179, 8, 0.45)',
-        color: '#facc15',
-        label: 'Needs Confirmation (0.45 - 0.79)',
+        tone: 'warning' as const,
+        icon: <AlertTriangle size={14} />,
+        label: 'Please confirm',
       };
     }
     return {
-      bg: 'rgba(239, 68, 68, 0.15)',
-      border: 'rgba(239, 68, 68, 0.45)',
-      color: '#f87171',
-      label: 'Unknown (< 0.45)',
+      tone: 'warning' as const,
+      icon: <HelpCircle size={14} />,
+      label: 'Needs review',
     };
   };
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '16px' }}>
-      {/* Patient ISL -> Clinical English Card */}
-      <section
-        style={{
-          padding: '18px',
-          borderRadius: '14px',
-          background: 'rgba(15, 23, 42, 0.85)',
-          border: '1px solid rgba(148, 163, 184, 0.2)',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '12px',
-        }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <h2 style={{ fontSize: '15px', fontWeight: 700, color: '#e2e8f0' }}>
-            Patient ISL Recognition &amp; Safety Gate
-          </h2>
-          <button
-            type="button"
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 'var(--space-3)',
+        height: '100%',
+      }}
+    >
+      {/* Zone 1 & 2: Patient Said (Live Transcript, Safety Gate & History) */}
+      <Card
+        spotlight
+        padding="md"
+        title="Patient Said"
+        subtitle="Live translated phrases from the patient's signing."
+        actions={
+          <Button
+            variant="secondary"
+            aria-pressed={ttsEnabled}
             onClick={onToggleTts}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '5px 10px',
-              borderRadius: '8px',
-              border: '1px solid rgba(148, 163, 184, 0.25)',
-              background: ttsEnabled ? 'rgba(56, 189, 248, 0.15)' : '#1e293b',
-              color: ttsEnabled ? '#38bdf8' : '#94a3b8',
-              fontSize: '12px',
-            }}
+            icon={ttsEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
           >
-            {ttsEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
-            {ttsEnabled ? 'Auto TTS On' : 'TTS Muted'}
-          </button>
-        </div>
+            {ttsEnabled ? 'Voice Readout On' : 'Voice Muted'}
+          </Button>
+        }
+      >
+        {latestPrediction?.face_quality === 'unavailable' && (
+          <Toast
+            tone="neutral"
+            message="Facial expressions are not being read right now."
+          />
+        )}
 
-        {/* Live Gloss Stream */}
-        <div style={{ fontSize: '12px', color: '#94a3b8' }}>
-          Active Gloss Stream:{' '}
-          <span style={{ color: '#38bdf8', fontFamily: 'monospace', fontWeight: 600 }}>
-            {activeGlosses.length > 0 ? activeGlosses.join(' → ') : 'Waiting for patient signs...'}
+        {/* Active signing stream (tactile gloss tokens) */}
+        <div
+          style={{
+            padding: 'var(--space-3)',
+            borderRadius: 'var(--radius-inner)',
+            backgroundColor: 'var(--surface-2)',
+            border: '1px solid var(--border-subtle)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 'var(--space-2)',
+            flexWrap: 'wrap',
+          }}
+        >
+          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+            Signing now
           </span>
+          {activeGlosses.length > 0 ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-1)', flexWrap: 'wrap' }}>
+              {activeGlosses.map((g, idx) => (
+                <Badge key={`${g}-${idx}`} tone="info">
+                  <span className="mono-value">{g}</span>
+                </Badge>
+              ))}
+            </div>
+          ) : (
+            <span style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-tertiary)' }}>
+              Waiting for patient signs…
+            </span>
+          )}
         </div>
 
+        {/* Latest Prediction / Safety Confirmation Card */}
         {latestPrediction ? (
           (() => {
-            const badge = badgeStyle(latestPrediction.status);
             const isConfirmed =
-              latestPrediction.status === 'confirmed_auto' ||
-              confirmedTimestamp === latestPrediction.timestamp;
+              (latestPrediction.status === 'confirmed_auto' &&
+                !latestPrediction.nmm?.some((t) => t.possible)) ||
+              Boolean(confirmedTimestamps[latestPrediction.timestamp]);
+            const showSafetyGate = needsSafetyConfirmation(latestPrediction) && !isConfirmed;
+            const badge = statusBadgeFor(latestPrediction);
+            const confPct = Math.round(latestPrediction.confidence * 100);
+            const fillClass =
+              confPct >= 80
+                ? 'ui-confidence-fill--high'
+                : confPct >= 45
+                  ? 'ui-confidence-fill--mid'
+                  : 'ui-confidence-fill--low';
 
             return (
               <div
-                style={{
-                  padding: '14px',
-                  borderRadius: '12px',
-                  background: badge.bg,
-                  border: `1px solid ${badge.border}`,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '10px',
-                }}
+                className={showSafetyGate ? 'ui-safety-alert' : undefined}
+                style={
+                  showSafetyGate
+                    ? undefined
+                    : {
+                        padding: 'var(--space-4)',
+                        borderRadius: 'var(--radius-control)',
+                        backgroundColor: 'var(--surface-2)',
+                        border: '1px solid var(--border-subtle)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 'var(--space-3)',
+                      }
+                }
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-                  <span
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 'var(--space-2)',
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+                    <Badge tone={badge.tone} icon={badge.icon}>
+                      {badge.label}
+                    </Badge>
+                    {latestPrediction.nmm?.map((tag, idx) => (
+                      <Badge key={`${tag.type}-${idx}`} tone={nmmBadgeTone(tag)}>
+                        {NMM_LABELS[tag.type]}
+                        {tag.possible ? ' (possible)' : ''}
+                      </Badge>
+                    ))}
+                  </div>
+                  <span className="mono-value" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-tertiary)' }}>
+                    {formatTime(latestPrediction.timestamp)} • Delay: {latestPrediction.latency_ms} ms
+                  </span>
+                </div>
+
+                <p
+                  className="break-ui"
+                  style={{
+                    fontSize: 'var(--text-xl)',
+                    fontWeight: 700,
+                    lineHeight: 'var(--leading-snug)',
+                    color: showSafetyGate ? 'var(--status-warning-ink)' : 'var(--ink-primary)',
+                  }}
+                >
+                  {latestPrediction.sentence}
+                </p>
+
+                {/* Confidence meter + raw sign chips */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--text-xs)' }}>
+                    <span style={{ fontWeight: 600 }}>Confidence</span>
+                    <span className="mono-value" style={{ fontWeight: 600 }}>{confPct}%</span>
+                  </div>
+                  <div className="ui-confidence-track" aria-hidden="true">
+                    <div className={`ui-confidence-fill ${fillClass}`} style={{ width: `${Math.min(100, Math.max(0, confPct))}%` }} />
+                  </div>
+                </div>
+
+                <div
+                  className="mono-value break-ui"
+                  style={{
+                    fontSize: 'var(--text-xs)',
+                    color: showSafetyGate ? 'var(--status-warning-ink)' : 'var(--ink-secondary)',
+                  }}
+                >
+                  Recognized sign:{' '}
+                  <span style={{ fontWeight: 700 }}>
+                    {latestPrediction.sign ??
+                      latestPrediction.glosses[latestPrediction.glosses.length - 1] ??
+                      '—'}
+                  </span>
+                  {' · '}Sequence: {latestPrediction.glosses.join(' · ')}
+                  {latestPrediction.model ? ` · Model: ${latestPrediction.model}` : ''}
+                </div>
+
+                {latestPrediction.status !== 'confirmed_auto' &&
+                  (latestPrediction.top3?.length ?? 0) > 1 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--space-1)' }}>
+                      <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--ink-secondary)' }}>
+                        Top-3:
+                      </span>
+                      {latestPrediction.top3!.slice(0, 3).map((p) => (
+                        <Badge key={p.sign} tone="neutral">
+                          <span className="mono-value">
+                            {p.sign} {Math.round(p.confidence * 100)}%
+                          </span>
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+
+                {showSafetyGate && (
+                  <div
                     style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                      fontSize: '12px',
-                      fontWeight: 700,
-                      color: badge.color,
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      gap: 'var(--space-2)',
+                      paddingTop: 'var(--space-1)',
                     }}
                   >
-                    {latestPrediction.status === 'confirmed_auto' ? (
-                      <CheckCircle2 size={14} />
-                    ) : latestPrediction.status === 'needs_confirmation' ? (
-                      <AlertTriangle size={14} />
-                    ) : (
-                      <HelpCircle size={14} />
-                    )}
-                    {badge.label}
-                  </span>
-                  <span style={{ fontSize: '12px', color: '#cbd5e1' }}>
-                    Conf: {(latestPrediction.confidence * 100).toFixed(0)}% • {latestPrediction.latency_ms} ms
-                  </span>
-                </div>
-
-                <div style={{ fontSize: '18px', fontWeight: 700, color: '#ffffff', lineHeight: 1.4 }}>
-                  {latestPrediction.sentence}
-                </div>
-
-                <div style={{ fontSize: '12px', color: '#cbd5e1', fontFamily: 'monospace' }}>
-                  Glosses: [{latestPrediction.glosses.join(', ')}]
-                </div>
-
-                {latestPrediction.confidence < 0.45 && !isConfirmed && (
-                  <div style={{ display: 'flex', gap: '8px', marginTop: '4px' }}>
-                    <button
-                      type="button"
+                    <Button
+                      variant="primary"
                       onClick={() => {
-                        setConfirmedTimestamp(latestPrediction.timestamp);
+                        setConfirmedTimestamps((prev) => ({
+                          ...prev,
+                          [latestPrediction.timestamp]: true,
+                        }));
                         onConfirmPrediction(latestPrediction);
                         speakClinicalText(latestPrediction.sentence);
                       }}
-                      style={{
-                        padding: '7px 12px',
-                        borderRadius: '8px',
-                        border: 'none',
-                        background: '#16a34a',
-                        color: '#ffffff',
-                        fontSize: '13px',
-                        fontWeight: 600,
-                      }}
+                      icon={<CheckCircle2 size={16} />}
                     >
-                      Confirm &amp; Speak
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onRequestRepeat(latestPrediction)}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '5px',
-                        padding: '7px 12px',
-                        borderRadius: '8px',
-                        border: '1px solid rgba(248, 113, 113, 0.5)',
-                        background: 'rgba(239, 68, 68, 0.15)',
-                        color: '#fecaca',
-                        fontSize: '13px',
-                        fontWeight: 600,
+                      Confirm
+                    </Button>
+                    <Button
+                      variant="warning"
+                      onClick={() => {
+                        setRepeatSentTimestamp(latestPrediction.timestamp);
+                        onRequestRepeat(latestPrediction);
                       }}
+                      icon={<RotateCcw size={16} />}
                     >
-                      <RotateCcw size={13} /> Request Repeat
-                    </button>
+                      {repeatSentTimestamp === latestPrediction.timestamp
+                        ? 'Repeat requested'
+                        : 'Ask patient to repeat'}
+                    </Button>
                   </div>
                 )}
               </div>
@@ -213,93 +334,129 @@ export function DoctorPanel({
         ) : (
           <div
             style={{
-              padding: '16px',
-              borderRadius: '10px',
-              background: '#020617',
-              color: '#64748b',
-              fontSize: '14px',
+              padding: 'var(--space-4)',
+              borderRadius: 'var(--radius-inner)',
+              backgroundColor: 'var(--surface-2)',
+              border: '1px dashed var(--border-strong)',
+              color: 'var(--ink-secondary)',
+              fontSize: 'var(--text-sm)',
             }}
           >
-            No completed patient sign phrases yet.
+            No completed patient phrases yet. Phrases will appear here as the patient signs.
           </div>
         )}
 
+        {/* Scroll-safe timestamped transcript history (AI-07) */}
         {history.length > 1 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', maxHeight: '110px', overflowY: 'auto' }}>
-            <span style={{ fontSize: '11px', color: '#64748b', textTransform: 'uppercase' }}>
-              Recent Clinical Log
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 'var(--space-2)',
+              maxHeight: '180px',
+              overflowY: 'auto',
+              paddingRight: 'var(--space-1)',
+            }}
+          >
+            <span
+              style={{
+                fontSize: 'var(--text-xs)',
+                fontWeight: 600,
+                color: 'var(--ink-tertiary)',
+                textTransform: 'uppercase',
+                letterSpacing: '0.04em',
+              }}
+            >
+              Earlier in this consultation
             </span>
-            {history.slice(1, 5).map((item) => (
-              <div key={item.timestamp} style={{ fontSize: '12px', color: '#cbd5e1' }}>
-                • {item.sentence} <span style={{ color: '#64748b' }}>({item.status})</span>
+            {history.slice(1, 10).map((item) => (
+              <div
+                key={item.timestamp}
+                style={{
+                  padding: 'var(--space-2) var(--space-3)',
+                  borderRadius: 'var(--radius-inner)',
+                  backgroundColor: 'var(--surface-2)',
+                  border: '1px solid var(--border-subtle)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'baseline',
+                  gap: 'var(--space-2)',
+                }}
+              >
+                <span className="break-ui" style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-primary)' }}>
+                  {item.sentence}
+                </span>
+                <span className="mono-value" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-tertiary)', flexShrink: 0 }}>
+                  {formatTime(item.timestamp)}
+                </span>
               </div>
             ))}
           </div>
         )}
-      </section>
+      </Card>
 
-      {/* Doctor Streaming Speech-to-Text -> Patient Captions & ISL Playback */}
-      <section
-        style={{
-          padding: '18px',
-          borderRadius: '14px',
-          background: 'rgba(15, 23, 42, 0.85)',
-          border: '1px solid rgba(148, 163, 184, 0.2)',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '12px',
-        }}
+      {/* Right Card: Doctor Speech -> Patient Captions & Sign Playback */}
+      <Card
+        spotlight
+        padding="md"
+        title={
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+            <MessageCircle size={18} aria-hidden="true" />
+            <span>Your Speech to Patient Captions</span>
+          </span>
+        }
+        subtitle="Speak naturally to send live high-contrast captions and sign playback to the patient."
+        actions={
+          <StatusChip
+            tone={!sttSupported ? 'error' : sttListening ? 'connected' : 'neutral'}
+            label={!sttSupported ? 'Speech unsupported' : sttListening ? 'Listening' : 'Mic idle'}
+          />
+        }
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <h2 style={{ fontSize: '15px', fontWeight: 700, color: '#e2e8f0' }}>
-            Doctor Speech → Patient Captions &amp; ISL
-          </h2>
-          <button
-            type="button"
+        {!sttSupported && (
+          <Toast
+            tone="warning"
+            message="Live speech captions require Google Chrome or a browser with Web Speech support."
+          />
+        )}
+
+        {sttError && (
+          <Toast
+            tone="error"
+            message={sttError}
+          />
+        )}
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+          <Button
+            variant={sttListening ? 'danger' : 'primary'}
+            size="lg"
             disabled={!sttSupported}
             onClick={onToggleStt}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '7px 12px',
-              borderRadius: '8px',
-              border: 'none',
-              background: sttListening ? '#dc2626' : '#0284c7',
-              color: '#ffffff',
-              fontSize: '13px',
-              fontWeight: 600,
-              opacity: sttSupported ? 1 : 0.5,
-            }}
+            icon={sttListening ? <MicOff size={18} /> : <Mic size={18} />}
           >
-            {sttListening ? <MicOff size={14} /> : <Mic size={14} />}
-            {sttListening ? 'Stop Speech STT' : 'Start Speech STT (en-IN)'}
-          </button>
+            {sttListening ? 'Stop Live Captions' : 'Start Live Captions'}
+          </Button>
         </div>
-
-        {!sttSupported && (
-          <div style={{ fontSize: '12px', color: '#fbbf24' }}>
-            Web Speech API is unavailable in this browser. Open in Google Chrome for streaming STT.
-          </div>
-        )}
-        {sttError && <div style={{ fontSize: '12px', color: '#f87171' }}>{sttError}</div>}
 
         <div
+          aria-live="polite"
+          className="break-ui"
           style={{
-            flex: 1,
-            minHeight: '110px',
-            padding: '14px',
-            borderRadius: '10px',
-            background: '#020617',
-            border: '1px solid rgba(148, 163, 184, 0.15)',
-            fontSize: '15px',
-            lineHeight: 1.5,
-            color: doctorTranscript ? '#f8fafc' : '#64748b',
+            minHeight: '120px',
+            padding: 'var(--space-4)',
+            borderRadius: 'var(--radius-inner)',
+            backgroundColor: 'var(--surface-2)',
+            border: '1px solid var(--border-subtle)',
+            fontSize: 'var(--text-base)',
+            lineHeight: 'var(--leading-normal)',
+            color: doctorTranscript ? 'var(--ink-primary)' : 'var(--ink-tertiary)',
           }}
         >
-          {doctorTranscript || 'Click "Start Speech STT (en-IN)" and speak naturally to stream live captions and ISL playback to the Patient.'}
+          {doctorTranscript ||
+            'Select "Start Live Captions" and speak naturally. Your words will appear on the patient’s screen.'}
         </div>
-      </section>
+      </Card>
     </div>
   );
 }
