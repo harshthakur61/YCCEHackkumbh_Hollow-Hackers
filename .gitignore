@@ -23,5 +23,16 @@ logs/
 backend/models/mediapipe/
 *.task
 
+# Credentials & Secrets
+.env
+.env.*
+*.pem
+*.key
+*.crt
+
+# Local Agent Skills & Model Backups
+.agents/
+*.bak_*
+
 # OS
 .DS_Store
