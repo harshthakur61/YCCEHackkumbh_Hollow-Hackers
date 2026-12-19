@@ -68,6 +68,26 @@ def test_basic_isl_mapping() -> None:
     print("[OK] All 10 basic ISL glosses map to the required clinical sentences (order preserved)")
 
 
+def test_multi_sign_reconstruction_uses_every_gloss() -> None:
+    # A recognised sequence must be reconstructed with ALL signs, never dropped.
+    cases = {
+        ("I", "HEAD", "PAIN"): "I have pain in my head.",
+        ("I", "STOMACH", "PAIN"): "I have pain in my stomach.",
+        ("I", "CHEST", "PAIN"): "I have pain in my chest.",
+        ("MOTHER", "HEAD", "PAIN"): "My mother has pain in her head.",
+    }
+    for glosses, expected in cases.items():
+        actual = reconstruct_clinical_english(list(glosses))
+        assert actual == expected, f"{glosses} -> {actual!r}, expected {expected!r}"
+        for g in glosses:
+            if g == "I":
+                continue
+            assert g.lower() in actual.lower(), f"gloss {g} dropped from {actual!r}"
+    # Regression: the reported bug produced "I am." for ["I", "HEAD", "PAIN"].
+    assert reconstruct_clinical_english(["I", "HEAD", "PAIN"]) != "I am."
+    print("[OK] Sequence reconstruction uses every sign (e.g. I HEAD PAIN -> 'I have pain in my head.')")
+
+
 def test_frontend_backend_normalization_parity() -> None:
     ts_path = ROOT_DIR / "frontend" / "src" / "services" / "mediapipe.ts"
     ts = ts_path.read_text(encoding="utf-8")
@@ -158,6 +178,7 @@ if __name__ == "__main__":
     test_live_model_is_144_dim()
     test_landmark_dimension_enforced()
     test_basic_isl_mapping()
+    test_multi_sign_reconstruction_uses_every_gloss()
     test_frontend_backend_normalization_parity()
     test_isl_status_endpoint_shape()
     test_websocket_integration()

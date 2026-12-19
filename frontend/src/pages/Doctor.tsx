@@ -95,22 +95,18 @@ export function Doctor() {
             !hasUncertainNmm &&
             ttsEnabledRef.current
           ) {
-            speakClinicalText(
-              msg.sentence,
-              (tTtsStart) => {
-                const ttsSample = computeLatencySample(
-                  frameId,
-                  baseTimestamps,
-                  doctorOffset,
-                  tTtsStart
-                );
-                if (ttsSample) {
-                  setP2dLatencyMs(Math.round(ttsSample.totalP2dCorr));
-                  setLatencySamples((prev) => [...prev.slice(-49), ttsSample]);
-                }
-              },
-              false
-            );
+            speakClinicalText(msg.sentence, (tTtsStart) => {
+              const ttsSample = computeLatencySample(
+                frameId,
+                baseTimestamps,
+                doctorOffset,
+                tTtsStart
+              );
+              if (ttsSample) {
+                setP2dLatencyMs(Math.round(ttsSample.totalP2dCorr));
+                setLatencySamples((prev) => [...prev.slice(-49), ttsSample]);
+              }
+            });
           }
         }
       },

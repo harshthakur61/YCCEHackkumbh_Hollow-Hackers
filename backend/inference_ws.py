@@ -76,6 +76,8 @@ def build_isl_status() -> dict[str, Any]:
     vocab = list(rec.vocab)
     vocab_set = set(vocab)
     supported = {s: (s in vocab_set) for s in ISL_TARGET_SIGNS}
+    allowed = getattr(rec, "allowed_glosses", None)
+    allowed_signs = sorted(s for s in allowed if s in vocab_set) if allowed else []
     return {
         "status": "ok",
         "model": name,
@@ -86,6 +88,8 @@ def build_isl_status() -> dict[str, Any]:
         "window_length": rec.window_size,
         "vocab_size": len(vocab),
         "supported_signs": vocab,
+        "allowlist_active": allowed is not None,
+        "allowed_signs": allowed_signs,
         "target_signs": supported,
         "supported_target_signs": [s for s in ISL_TARGET_SIGNS if supported[s]],
         "missing_target_signs": [s for s in ISL_TARGET_SIGNS if not supported[s]],
@@ -101,9 +105,6 @@ class InferenceRoom:
     last_frame_id: int = 0
     last_frame_timestamps: dict[str, float] = field(default_factory=dict)
     last_broadcast_glosses: list[str] = field(default_factory=list)
-    # Number of running-sequence glosses already turned into a spoken sentence so
-    # continuous emission speaks only the newly confirmed sign, not the whole phrase.
-    last_spoken_count: int = 0
 
 
 class InferenceHub:
@@ -364,19 +365,14 @@ async def inference_endpoint(
                     )
 
                 if rec.state == "phrase_ready" and rec.phrase_glosses:
-                    # Continuous emission: the recognizer keeps the running sequence
-                    # for the live subtitle, but we speak only the newly confirmed
-                    # sign(s) here so a growing phrase is not repeated aloud.
-                    total = len(rec.phrase_glosses)
-                    if total < room.last_spoken_count:
-                        room.last_spoken_count = 0
-                    new_glosses = rec.phrase_glosses[room.last_spoken_count:]
-                    if not new_glosses:
+                    # Reconstruct from the WHOLE running sequence so the sentence uses
+                    # every recognised sign, e.g. ["I", "HEAD", "PAIN"] ->
+                    # "I have pain in my head." (phrase_ready fires once per new sign,
+                    # so a growing phrase is never repeated).
+                    sentence = reconstruct_clinical_english(rec.phrase_glosses)
+                    if not sentence:
                         continue
-
-                    sentence = reconstruct_clinical_english(new_glosses)
                     gated = gate_prediction(rec.confidence, sentence)
-                    room.last_spoken_count = total
                     t_clinical_done = time.time() * 1000.0
                     latency_ms = max(0, int(t_clinical_done - rec.gesture_end_ts_ms))
                     timestamps = {
@@ -419,7 +415,7 @@ async def inference_endpoint(
 
             elif msg_type == "reset_recognizer":
                 room.recognizer.reset()
-                room.last_spoken_count = 0
+                room.last_broadcast_glosses = []
                 await websocket.send_text(json.dumps({"type": "recognizer_reset"}))
 
     except WebSocketDisconnect:

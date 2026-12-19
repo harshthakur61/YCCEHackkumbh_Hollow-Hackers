@@ -190,17 +190,11 @@ function selectPreferredEnInVoice(): SpeechSynthesisVoice | null {
   );
 }
 
-export function speakClinicalText(
-  text: string,
-  onStart?: (ts: number) => void,
-  interrupt = true
-): void {
+export function speakClinicalText(text: string, onStart?: (ts: number) => void): void {
   if (!('speechSynthesis' in window) || !text.trim()) return;
-  // Continuous patient signing streams one sentence per sign; queue them so the
-  // speech plays back-to-back instead of each new sign cutting off the previous.
-  if (interrupt) {
-    window.speechSynthesis.cancel();
-  }
+  // Continuous signing rebuilds the whole sentence as each new sign lands; cancel
+  // the previous utterance so only the latest (complete) sentence is heard.
+  window.speechSynthesis.cancel();
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = 'en-IN';
   const voice = selectPreferredEnInVoice();

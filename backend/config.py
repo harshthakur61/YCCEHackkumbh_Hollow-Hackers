@@ -21,6 +21,11 @@ DEFAULT_FPS = 15
 FEATURE_DIM_WITH_FACE = 152
 FEATURE_DIM_NO_FACE = 144
 
+# Restrict the recognizer output to the locally-recorded signs plus the core
+# clinical signs (see recognition.RECOGNITION_ALLOWLIST), so INCLUDE-only classes
+# are never emitted. Set to False to allow the full model vocabulary again.
+ENFORCE_RECOGNITION_ALLOWLIST = True
+
 # Facial Non-Manual Marker (NMM) thresholds (configurable; tuned on dev only)
 NMM_DIM = 20
 NMM_MAX_YAW_DEG = 35.0

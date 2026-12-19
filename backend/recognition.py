@@ -20,6 +20,7 @@ from config import (
     EMA_ALPHA,
     EMA_STEPS,
     END_SILENCE_MS,
+    ENFORCE_RECOGNITION_ALLOWLIST,
     FEATURE_DIM_WITH_FACE,
     MAX_PHRASE_GLOSSES,
     MIN_EMIT_CONFIDENCE,
@@ -50,6 +51,27 @@ ISL_TARGET_SIGNS = [
     "FEVER",
     "THANKYOU",
 ]
+
+# Signs recorded locally by the user (see backend/data/clinical/*). When
+# ENFORCE_RECOGNITION_ALLOWLIST is on, the recognizer can only emit these plus
+# the basic clinical target signs, so INCLUDE-only classes are never output.
+RECORDED_SIGNS = [
+    "CHEST",
+    "COLD",
+    "FAMILY",
+    "FRIEND",
+    "HAPPY",
+    "HEAD",
+    "HOWAREYOU",
+    "I",
+    "PAIN",
+    "SICK",
+    "STOMACH",
+    "TODAY",
+    "YES",
+    "YOU",
+]
+RECOGNITION_ALLOWLIST = sorted({*RECORDED_SIGNS, *ISL_TARGET_SIGNS})
 
 
 def set_deterministic_seed(seed: int = 42) -> None:
@@ -152,6 +174,7 @@ class ContinuousISLRecognizer:
         expected_input_dim: int | None = None,
         model_path: Path = CLINICAL_MODEL_PATH,
         label_map_path: Path = LABEL_MAP_PATH,
+        allowed_glosses: set[str] | None = None,
     ) -> None:
         set_deterministic_seed(seed)
         self.device = select_device(prefer_mps=True)
@@ -207,6 +230,21 @@ class ContinuousISLRecognizer:
         with torch.no_grad():
             dummy = torch.zeros((1, self.window_size, self.input_dim), device=self.device)
             _ = self.model(dummy)
+
+        # Restrict emitted signs to an allowlist (recorded + basic clinical signs).
+        # Everything outside it collapses to NO_SIGN via a probability mask, so
+        # INCLUDE-only classes can never be predicted.
+        if allowed_glosses is None and ENFORCE_RECOGNITION_ALLOWLIST:
+            allowed_glosses = set(RECOGNITION_ALLOWLIST)
+        self.allowed_glosses: set[str] | None = (
+            {str(g).upper() for g in allowed_glosses} if allowed_glosses else None
+        )
+        self._allowed_mask: np.ndarray | None = None
+        if self.allowed_glosses is not None:
+            allowed = self.allowed_glosses | {"NO_SIGN"}
+            self._allowed_mask = np.array(
+                [1.0 if g in allowed else 0.0 for g in self.vocab], dtype=np.float32
+            )
 
         self.buffer: deque[np.ndarray] = deque(maxlen=max(self.window_size, 45))
         self.prob_history: deque[np.ndarray] = deque(maxlen=EMA_STEPS)
@@ -276,6 +314,12 @@ class ContinuousISLRecognizer:
         t_end_wall = time.time() * 1000.0
         self.last_t_model_start = t_start_wall
         self.last_t_model_end = t_end_wall
+
+        # Zero out disallowed classes before smoothing/argmax so the best allowed
+        # sign wins. The confidence stays the model's raw probability for the
+        # chosen sign (not renormalised), keeping the emit gate conservative.
+        if self._allowed_mask is not None:
+            probs = probs * self._allowed_mask
 
         if apply_smoothing:
             probs = self._smooth_probabilities(probs)
@@ -424,9 +468,9 @@ class ContinuousISLRecognizer:
 
         Unlike the old silence-based flush, this fires the moment a sign is
         confirmed so interpretation + speech stream out continuously while the
-        signer keeps moving. The running sequence is retained (and surfaced via
-        `phrase_glosses`) for the live subtitle; consumers speak only the newly
-        appended sign so the growing phrase is never repeated.
+        signer keeps moving. The full running sequence is surfaced via
+        `phrase_glosses`, and consumers reconstruct the sentence from that whole
+        sequence so every recognised sign is used (none are dropped).
         """
         return RecognitionOutput(
             state="phrase_ready",

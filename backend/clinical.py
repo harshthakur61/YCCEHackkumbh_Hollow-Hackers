@@ -8,6 +8,8 @@ FAMILY_NOUNS = {
     "BABY", "CHILD", "MOTHER", "FATHER", "FAMILY", "BROTHER", "SISTER",
     "GRANDFATHER", "GRANDMOTHER", "HUSBAND", "WIFE", "SON", "DAUGHTER", "PARENT",
 }
+# Nouns that can head a possessive subject phrase, e.g. "My friend is sick.".
+PERSON_NOUNS = FAMILY_NOUNS | {"FRIEND"}
 PRONOUNS = {"I", "YOU", "HE", "SHE", "WE", "THEY"}
 STATE_ADJECTIVES = {"SICK", "HEALTHY", "ALRIGHT", "GOOD", "HAPPY", "TIRED", "WEAK"}
 AGE_MODIFIERS = {"OLD", "YOUNG"}
@@ -16,6 +18,27 @@ PARTS_OF_DAY = {"MORNING", "AFTERNOON", "EVENING", "NIGHT"}
 REL_DAYS = {"TODAY", "YESTERDAY", "TOMORROW"}
 PLACES = {"HOSPITAL", "HOME", "HOUSE", "SCHOOL", "OFFICE"}
 WH_WORDS = {"WHO", "WHAT", "WHERE", "WHEN", "WHY", "WHICH", "HOWAREYOU"}
+
+# Body locations and complaint nouns, so a phrase like ["I", "HEAD", "PAIN"]
+# renders "I have pain in my head." (every sign is used, none is dropped).
+BODY_PARTS = {
+    "HEAD", "FACE", "EYE", "EYES", "EAR", "EARS", "NOSE", "MOUTH", "TOOTH",
+    "TEETH", "TONGUE", "THROAT", "NECK", "SHOULDER", "ARM", "ELBOW", "WRIST",
+    "HAND", "FINGER", "CHEST", "STOMACH", "BACK", "HEART", "KNEE", "LEG",
+    "ANKLE", "FOOT", "SKIN", "BONE",
+}
+SYMPTOM_NOUNS = {"PAIN", "FEVER", "COUGH", "COLD", "INJURY", "WOUND"}
+# Countable symptoms take an article ("I have a cold."); uncountable ones don't.
+_COUNTABLE_SYMPTOMS = {"COLD", "FEVER", "COUGH", "INJURY", "WOUND"}
+
+
+def _symptom_noun(symptom: str) -> str:
+    """Add an article to countable symptom nouns so the phrase reads naturally."""
+    return f"a {symptom}" if symptom.upper() in _COUNTABLE_SYMPTOMS else symptom
+
+# Glosses whose natural English surface form differs from the raw gloss string,
+# used only by the "no sign may be dropped" safety check below.
+_SURFACE_ALIASES = {"THANKYOU": "thank"}
 
 # Basic single-sign ISL glosses with a fixed clinical-English rendering.
 # Applied only when a recognised phrase is composed solely of these glosses so
@@ -63,6 +86,73 @@ def _render_basic_isl(cleaned: list[str]) -> str:
                     rendered.append(sentence)
             return " ".join(rendered)
     return ""
+
+
+# Gendered family nouns, used to pick a matching possessive for body locations.
+_MASC_FAMILY = {"FATHER", "BROTHER", "SON", "GRANDFATHER", "HUSBAND"}
+_FEM_FAMILY = {"MOTHER", "SISTER", "DAUGHTER", "GRANDMOTHER", "WIFE"}
+
+
+def _subject_possessive(subject: str) -> str:
+    """Possessive determiner agreeing with a subject phrase built below."""
+    if subject == "I":
+        return "my"
+    if subject == "You":
+        return "your"
+    if subject == "We":
+        return "our"
+    if subject == "They":
+        return "their"
+    if subject == "He":
+        return "his"
+    if subject == "She":
+        return "her"
+    if subject.startswith("My "):
+        head = subject.rsplit(" ", 1)[-1].upper()
+        if head in _MASC_FAMILY:
+            return "his"
+        if head in _FEM_FAMILY:
+            return "her"
+        return "their"
+    return "their"
+
+
+def _render_complaint(
+    subject: str, body_parts: list[str], symptoms: list[str], is_past: bool
+) -> str:
+    """Render a body-location complaint so that every sign is used.
+
+    e.g. subject "I" + body_parts ["head"] + symptoms ["pain"] ->
+    "I have pain in my head." Returns "" when there is no symptom to report.
+    """
+    if not subject or not symptoms:
+        return ""
+    if is_past:
+        verb = "had"
+    elif subject in ("He", "She", "It") or subject.startswith("My "):
+        verb = "has"
+    else:
+        verb = "have"
+    clause = f"{subject} {verb} {' and '.join(_symptom_noun(s) for s in dict.fromkeys(symptoms))}"
+    if body_parts:
+        clause += f" in {_subject_possessive(subject)} {' and '.join(dict.fromkeys(body_parts))}"
+    return clause + "."
+
+
+def _missing_glosses(cleaned: list[str], statement: str) -> list[str]:
+    """Content glosses whose surface form is absent from the rendered sentence."""
+    lowered = statement.lower()
+    squashed = lowered.replace(" ", "").replace("-", "").replace("_", "")
+    missing: list[str] = []
+    for gloss in cleaned:
+        if gloss in PRONOUNS or gloss in _BASIC_ISL_FILLERS:
+            # Pronouns may surface as a possessive/implied subject ("I" -> "my").
+            continue
+        surface = _SURFACE_ALIASES.get(gloss, gloss.lower())
+        if surface in lowered or surface.replace(" ", "").replace("_", "") in squashed:
+            continue
+        missing.append(gloss)
+    return missing
 
 
 def _format_time_phrase(tokens: list[str]) -> str:
@@ -184,15 +274,35 @@ def reconstruct_clinical_english(
             statement = f"{prefix}, {' '.join(g.lower() for g in rest)}."
     elif not statement:
         subj_pronouns = [g for g in cleaned if g in PRONOUNS]
-        family_nouns = [g for g in cleaned if g in FAMILY_NOUNS]
+        person_nouns = [g for g in cleaned if g in PERSON_NOUNS]
         age_mods = [g.lower() for g in cleaned if g in AGE_MODIFIERS]
+        parts_of_day = [g for g in cleaned if g in PARTS_OF_DAY]
+
+        # Conversational greeting signs form their own sentences.
+        greeting = ""
+        if "HOWAREYOU" in gloss_set:
+            greeting = "How are you?"
+        elif (
+            "GOOD" in gloss_set
+            and len(parts_of_day) == 1
+            and set(cleaned) <= {"GOOD", "I", "YOU", *parts_of_day}
+        ):
+            greeting = f"Good {parts_of_day[0].lower()}."
 
         subject = ""
         is_first_person_sg = False
-        if family_nouns:
-            fam = family_nouns[0].lower()
+        age_used_as_modifier = False
+        if greeting:
+            residual = [
+                g for g in cleaned if g not in {"HOWAREYOU", "GOOD", "YOU", *parts_of_day}
+            ]
+            rest = reconstruct_clinical_english(residual) if residual else ""
+            statement = f"{greeting} {rest}" if rest and rest not in ("I.", "You.") else greeting
+        elif person_nouns:
+            noun = person_nouns[0].lower()
             mod = f"{age_mods[0]} " if age_mods else ""
-            subject = f"My {mod}{fam}"
+            subject = f"My {mod}{noun}"
+            age_used_as_modifier = bool(age_mods)
         elif subj_pronouns:
             p = subj_pronouns[0]
             if p == "I" and "MEDICINE" in gloss_set and not any(g in STATE_ADJECTIVES for g in cleaned):
@@ -205,7 +315,21 @@ def reconstruct_clinical_english(
         elif "MEDICINE" in gloss_set:
             subject = "The medicine"
         else:
-            statement = f"Patient signed: {' '.join(cleaned)}."
+            # ISL frequently drops the subject; default to the implied first person
+            # so a bare predicate ("SICK") still forms "I am sick." rather than a
+            # raw gloss dump.
+            subject = "I"
+            is_first_person_sg = True
+
+        if not statement:
+            body_parts = [g.lower() for g in cleaned if g in BODY_PARTS]
+            symptoms = [g.lower() for g in cleaned if g in SYMPTOM_NOUNS]
+            complaint = _render_complaint(subject, body_parts, symptoms, is_past)
+            if complaint:
+                statement = complaint
+            elif body_parts:
+                possessor = _subject_possessive(subject)
+                statement = f"{possessor.capitalize()} {' and '.join(dict.fromkeys(body_parts))}."
 
         if not statement:
             if has_duration:
@@ -222,6 +346,10 @@ def reconstruct_clinical_english(
 
             pred_parts: list[str] = []
             adjs = [g.lower() for g in cleaned if g in STATE_ADJECTIVES]
+            # An age sign ("old") modifies the noun when one is present ("My old
+            # mother"), otherwise it is the predicate adjective ("I am old.").
+            if age_mods and not age_used_as_modifier:
+                adjs = age_mods + adjs
             if adjs:
                 pred_parts.append(" and ".join(dict.fromkeys(adjs)))
 
@@ -236,10 +364,25 @@ def reconstruct_clinical_english(
                 pred_parts.append("with the doctor")
 
             time_str = _format_time_phrase(cleaned)
-            components = [subject, copula] + pred_parts
-            if time_str:
-                components.append(time_str)
-            statement = " ".join(components).strip() + "."
+            is_pronoun_subject = subject.upper() in PRONOUNS
+            if pred_parts:
+                components = [subject, copula] + pred_parts
+                if time_str:
+                    components.append(time_str)
+                statement = " ".join(components).strip() + "."
+            elif time_str and is_pronoun_subject:
+                # Only a time sign (and an implied/pronoun subject) was given:
+                # render the time itself instead of an incoherent "I am today.".
+                statement = time_str[:1].upper() + time_str[1:] + "."
+            elif time_str:
+                statement = " ".join([subject, copula, time_str]).strip() + "."
+            else:
+                # No predicate sign: keep the subject alone instead of a bare "I am.".
+                statement = f"{subject}."
+
+    # Safety net: never silently drop a recognised sign from the rendered sentence.
+    if _missing_glosses(cleaned, statement):
+        statement = f"Patient signed: {' '.join(cleaned)}."
 
     nmm_map = _extract_nmm_fields(nmm)
     if not nmm_map:
